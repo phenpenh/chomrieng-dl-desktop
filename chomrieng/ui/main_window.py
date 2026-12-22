@@ -68,7 +68,7 @@ class MainWindow(QMainWindow):
         self.library: list[DownloadedTrack] = self.storage.load_library()
         self.tasks: list[DownloadTask] = []
         self._cancel_events: dict[str, threading.Event] = {}
-        self._worker_active = False
+        self._active_task_ids: set[str] = set()
         self._search_seq = 0
         self._last_queue_paint = 0.0
 
@@ -76,6 +76,8 @@ class MainWindow(QMainWindow):
         self.search_client.warm_up()
         self.engine = YtDlpEngine()
         self.pool = QThreadPool.globalInstance()
+        if self.pool.maxThreadCount() < 8:
+            self.pool.setMaxThreadCount(8)
         self.signals = _WorkerSignals()
         self.image_cache = ImageCache()
 
@@ -163,7 +165,9 @@ class MainWindow(QMainWindow):
         # Stacked main content
         self.stack = QStackedWidget()
         self.search_view = SearchView(self.image_cache, strings)
-        self.queue_view = QueueView(self.image_cache, strings)
+        self.queue_view = QueueView(
+            self.image_cache, strings, concurrency=self.settings.max_concurrent_downloads
+        )
         self.library_view = LibraryView(self.image_cache, strings, self.settings.output_dir)
         self.settings_view = SettingsView(
             self.settings,
@@ -197,6 +201,7 @@ class MainWindow(QMainWindow):
         self.queue_view.retry_clicked.connect(self._retry_task)
         self.queue_view.remove_clicked.connect(self._remove_task)
         self.queue_view.clear_completed_clicked.connect(self._clear_completed)
+        self.queue_view.concurrency_changed.connect(self._on_concurrency_changed)
 
         self.library_view.play_clicked.connect(self._play_track)
         self.library_view.delete_clicked.connect(self._delete_track)
@@ -260,8 +265,17 @@ class MainWindow(QMainWindow):
     def _on_settings_changed(self, updated: AppSettings) -> None:
         self.settings = updated
         self.storage.save_settings(updated)
+        self.queue_view.set_concurrency(updated.max_concurrent_downloads)
         self._apply_theme()
         self._refresh_strings()
+        self._ensure_worker()
+
+    def _on_concurrency_changed(self, value: int) -> None:
+        clamped = max(1, min(5, int(value)))
+        self.settings.max_concurrent_downloads = clamped
+        self.settings_view.set_concurrency(clamped)
+        self.storage.save_settings(self.settings)
+        self._ensure_worker()
 
     # ---------- Search & Resolve ----------
     def _on_query_typed(self, text: str) -> None:
@@ -403,29 +417,39 @@ class MainWindow(QMainWindow):
         self._ensure_worker()
 
     def _ensure_worker(self) -> None:
-        if self._worker_active:
-            return
-        next_task = next((t for t in reversed(self.tasks) if t.status == DownloadStatus.QUEUED), None)
-        if next_task is None:
-            return
-        self._worker_active = True
-        next_task.status = DownloadStatus.DOWNLOADING
-        next_task.progress = 0.02
-        self.queue_view.set_tasks(self.tasks)
+        limit = max(1, min(5, int(self.settings.max_concurrent_downloads)))
+        started_any = False
+        while len(self._active_task_ids) < limit:
+            next_task = next(
+                (t for t in reversed(self.tasks) if t.status == DownloadStatus.QUEUED),
+                None,
+            )
+            if next_task is None:
+                break
+            self._start_task(next_task)
+            started_any = True
+        if started_any:
+            self.queue_view.set_tasks(self.tasks)
+
+    def _start_task(self, task: DownloadTask) -> None:
+        task_id = task.task_id
+        self._active_task_ids.add(task_id)
+        task.status = DownloadStatus.DOWNLOADING
+        task.progress = 0.02
         cancel_ev = threading.Event()
-        self._cancel_events[next_task.task_id] = cancel_ev
+        self._cancel_events[task_id] = cancel_ev
 
         def job() -> None:
             try:
                 def on_prog(pct: float, speed: str, eta: str, converting: bool) -> None:
-                    self.signals.download_progress.emit(next_task.task_id, pct, speed, eta, converting)
+                    self.signals.download_progress.emit(task_id, pct, speed, eta, converting)
 
-                out_path, size_bytes = self.engine.download_track(next_task, cancel_ev, on_prog)
-                self.signals.download_done.emit(next_task.task_id, out_path, size_bytes, "")
+                out_path, size_bytes = self.engine.download_track(task, cancel_ev, on_prog)
+                self.signals.download_done.emit(task_id, out_path, size_bytes, "")
             except DownloadCancelled:
-                self.signals.download_done.emit(next_task.task_id, "", 0, "__CANCELLED__")
+                self.signals.download_done.emit(task_id, "", 0, "__CANCELLED__")
             except Exception as exc:
-                self.signals.download_done.emit(next_task.task_id, "", 0, str(exc))
+                self.signals.download_done.emit(task_id, "", 0, str(exc))
 
         self.pool.start(_FuncTask(job))
 
@@ -448,7 +472,7 @@ class MainWindow(QMainWindow):
     def _on_download_done(
         self, task_id: str, out_path: str, size_bytes: int, error: str
     ) -> None:
-        self._worker_active = False
+        self._active_task_ids.discard(task_id)
         self._cancel_events.pop(task_id, None)
         task = next((t for t in self.tasks if t.task_id == task_id), None)
         if task is not None:

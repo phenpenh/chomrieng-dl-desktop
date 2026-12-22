@@ -90,3 +90,19 @@ def test_storage_roundtrip(tmp_path: Path):
     lib = storage.load_library()
     assert len(lib) == 1
     assert lib[0].title == "How Dare You"
+
+
+def test_concurrency_clamping_and_roundtrip(tmp_path: Path):
+    from chomrieng.models import clamp_concurrency
+
+    assert clamp_concurrency(0) == 1
+    assert clamp_concurrency(-3) == 1
+    assert clamp_concurrency(3) == 3
+    assert clamp_concurrency(5) == 5
+    assert clamp_concurrency(99) == 5
+    assert clamp_concurrency("bad") == 3
+
+    storage = Storage(base_dir=tmp_path)
+    assert storage.load_settings().max_concurrent_downloads == 3
+    storage.save_settings(AppSettings(max_concurrent_downloads=5))
+    assert storage.load_settings().max_concurrent_downloads == 5

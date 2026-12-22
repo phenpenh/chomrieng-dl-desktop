@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -22,12 +23,15 @@ class QueueView(QWidget):
     retry_clicked = Signal(str)
     remove_clicked = Signal(str)
     clear_completed_clicked = Signal()
+    concurrency_changed = Signal(int)
 
-    def __init__(self, image_cache: ImageCache, strings: AppStrings) -> None:
+    def __init__(self, image_cache: ImageCache, strings: AppStrings, concurrency: int = 3) -> None:
         super().__init__()
         self._cache = image_cache
         self._strings = strings
         self._tasks: list[DownloadTask] = []
+        self._concurrency = max(1, min(5, int(concurrency)))
+        self._building = True
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 16)
@@ -37,7 +41,24 @@ class QueueView(QWidget):
         self.page_title = QLabel()
         self.page_title.setObjectName("PageTitle")
         header.addWidget(self.page_title)
+        self.active_badge = QLabel()
+        self.active_badge.setObjectName("Badge")
+        self.active_badge.setVisible(False)
+        header.addSpacing(8)
+        header.addWidget(self.active_badge)
         header.addStretch(1)
+
+        self.conc_lbl = QLabel()
+        self.conc_lbl.setObjectName("MutedText")
+        header.addWidget(self.conc_lbl)
+        self.conc_combo = QComboBox()
+        for n in range(1, 6):
+            self.conc_combo.addItem("", n)
+        self.conc_combo.setCurrentIndex(self._concurrency - 1)
+        self.conc_combo.currentIndexChanged.connect(self._on_conc_changed)
+        header.addWidget(self.conc_combo)
+        header.addSpacing(8)
+
         self.clear_btn = QPushButton()
         self.clear_btn.setObjectName("SecondaryBtn")
         self.clear_btn.clicked.connect(self.clear_completed_clicked.emit)
@@ -54,13 +75,47 @@ class QueueView(QWidget):
         self.scroll.setWidget(self.list_container)
         root.addWidget(self.scroll, 1)
 
+        self._building = False
         self.apply_strings(strings)
 
     def apply_strings(self, strings: AppStrings) -> None:
+        self._building = True
         self._strings = strings
         self.page_title.setText(strings.tab_queue)
+        self.conc_lbl.setText(strings.concurrent_downloads_label)
+        for idx, n in enumerate(range(1, 6)):
+            self.conc_combo.setItemText(idx, strings.concurrent_downloads_unit.format(n=n))
         self.clear_btn.setText(strings.clear_completed)
+        self._building = False
+        self._update_active_badge()
         self._render()
+
+    def set_concurrency(self, value: int) -> None:
+        clamped = max(1, min(5, int(value)))
+        self._concurrency = clamped
+        self._building = True
+        self.conc_combo.setCurrentIndex(clamped - 1)
+        self._building = False
+        self._update_active_badge()
+
+    def _on_conc_changed(self) -> None:
+        if self._building:
+            return
+        val = int(self.conc_combo.currentData())
+        self._concurrency = max(1, min(5, val))
+        self._update_active_badge()
+        self.concurrency_changed.emit(self._concurrency)
+
+    def _update_active_badge(self) -> None:
+        active = sum(
+            1 for t in self._tasks
+            if t.status in (DownloadStatus.DOWNLOADING, DownloadStatus.CONVERTING)
+        )
+        if active > 0:
+            self.active_badge.setText(f"{active}/{self._concurrency}")
+            self.active_badge.setVisible(True)
+        else:
+            self.active_badge.setVisible(False)
 
     def set_tasks(self, tasks: list[DownloadTask]) -> None:
         self._tasks = list(tasks)
@@ -68,6 +123,7 @@ class QueueView(QWidget):
             t.status in (DownloadStatus.COMPLETED, DownloadStatus.CANCELLED) for t in self._tasks
         )
         self.clear_btn.setVisible(has_done)
+        self._update_active_badge()
         self._render()
 
     def _render(self) -> None:

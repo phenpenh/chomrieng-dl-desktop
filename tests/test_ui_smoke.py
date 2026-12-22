@@ -88,4 +88,11 @@ def test_settings_view_all_dropdowns(qt_app):
     for idx in range(sv.theme_combo.count()):
         sv.theme_combo.setCurrentIndex(idx)
         assert isinstance(win.settings.theme_mode, ThemeMode)
+    for idx in range(sv.conc_combo.count()):
+        sv.conc_combo.setCurrentIndex(idx)
+        assert win.settings.max_concurrent_downloads == idx + 1
+        assert win.queue_view.conc_combo.currentIndex() == idx
+    win.queue_view.conc_combo.setCurrentIndex(4)  # 5 at a time
+    assert win.settings.max_concurrent_downloads == 5
+    assert sv.conc_combo.currentIndex() == 4
     win.close()

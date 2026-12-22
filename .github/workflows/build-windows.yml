@@ -61,13 +61,13 @@ jobs:
         shell: pwsh
         run: |
           $readme = @"
-          Chomrieng DL Desktop v1.0.2 (Windows x64)
+          Chomrieng DL Desktop v1.0.3 (Windows x64)
           -----------------------------------------
           1. Keep all files inside this folder together.
           2. Double-click ChomriengDL.exe to launch.
           3. If Windows SmartScreen appears, click 'More info' -> 'Run anyway'.
           4. Downloaded songs are saved to Music\Chomrieng by default.
-          5. Includes bundled FFmpeg, Deno JS runtime, yt-dlp-ejs, and mutagen.
+          5. Supports 1-5 simultaneous downloads (default: 3).
           "@
           Set-Content -Path "dist\ChomriengDL\HOW_TO_RUN.txt" -Value $readme -Encoding UTF8
           Compress-Archive -Path "dist\ChomriengDL\*" -DestinationPath "ChomriengDL-Windows-x64.zip" -Force
@@ -83,13 +83,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.2
-          name: "Chomrieng DL Desktop v1.0.2 (Windows)"
+          tag_name: v1.0.3
+          name: "Chomrieng DL Desktop v1.0.3 (Windows)"
           body: |
-            ### Fixed in v1.0.2
-            - **Fixed Download button crash (`FormatDialog`, `PlaylistDialog`, and `SettingsView`):** PySide6 converts `(str, Enum)` values stored in `QComboBox` into plain `str`, which previously threw `AttributeError: 'str' object has no attribute 'description'` silently when clicking Download.
-            - Added a global error dialog hook so unexpected errors are never hidden silently on Windows.
-            - Added headless PySide6 UI smoke tests covering all dialogs and dropdowns in CI.
+            ### New in v1.0.3
+            - **Simultaneous Downloads (3–5 at a time):** Default increased to **3 concurrent downloads**, adjustable from **1 to 5** right in the **Queue** header and **Settings**.
+            - Thread-safe destination filename lock so parallel downloads never collide.
+            - Active count badge (e.g. `3/5`) on the Queue header.
           files: ChomriengDL-Windows-x64.zip
           draft: false
           prerelease: false

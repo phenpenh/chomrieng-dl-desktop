@@ -92,6 +92,19 @@ class SettingsView(QWidget):
         row_dir.addWidget(self.dir_val, 1)
         row_dir.addWidget(self.browse_btn)
         def_l.addLayout(row_dir)
+
+        row_conc = QHBoxLayout()
+        self.conc_lbl = QLabel()
+        self.conc_combo = QComboBox()
+        for n in range(1, 6):
+            self.conc_combo.addItem("", n)
+        self.conc_combo.setCurrentIndex(max(1, min(5, settings.max_concurrent_downloads)) - 1)
+        self.conc_combo.currentIndexChanged.connect(self._emit_change)
+        row_conc.addWidget(self.conc_lbl)
+        row_conc.addStretch(1)
+        row_conc.addWidget(self.conc_combo)
+        def_l.addLayout(row_conc)
+
         col.addWidget(def_card)
 
         # Metadata card
@@ -191,6 +204,9 @@ class SettingsView(QWidget):
         self.qual_lbl.setText(strings.audio_quality)
         self.dir_lbl.setText(strings.save_folder_label)
         self.browse_btn.setText(strings.browse_folder)
+        self.conc_lbl.setText(strings.concurrent_downloads_label)
+        for idx, n in enumerate(range(1, 6)):
+            self.conc_combo.setItemText(idx, strings.concurrent_downloads_unit.format(n=n))
         self.meta_title.setText(strings.settings_metadata)
         self.cb_thumb.setText(strings.embed_cover_art)
         self.cb_crop.setText(strings.crop_square)
@@ -211,6 +227,13 @@ class SettingsView(QWidget):
         self.cb_crop.setEnabled(self._settings.embed_thumbnail)
         self._building = False
 
+    def set_concurrency(self, value: int) -> None:
+        clamped = max(1, min(5, int(value)))
+        self._settings.max_concurrent_downloads = clamped
+        self._building = True
+        self.conc_combo.setCurrentIndex(clamped - 1)
+        self._building = False
+
     def _pick_folder(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, self._strings.save_folder_label, self._settings.output_dir)
         if chosen:
@@ -223,6 +246,7 @@ class SettingsView(QWidget):
             return
         self._settings.default_format = AudioFormat(self.fmt_combo.currentData())
         self._settings.default_quality = AudioQuality(self.qual_combo.currentData())
+        self._settings.max_concurrent_downloads = max(1, min(5, int(self.conc_combo.currentData())))
         self._settings.embed_thumbnail = self.cb_thumb.isChecked()
         self._settings.crop_thumbnail_square = self.cb_crop.isChecked()
         self._settings.embed_metadata = self.cb_meta.isChecked()

@@ -27,6 +27,7 @@ _URL_RE = re.compile(r"(?:https?://)?(?:www\.|music\.|m\.)?(?:youtube\.com|youtu
 _HTTP_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _LIST_RE = re.compile(r"[?&]list=([^&#]+)")
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_DEST_LOCK = threading.Lock()
 
 
 class DownloadCancelled(Exception):
@@ -481,8 +482,9 @@ class YtDlpEngine:
             artist = (task.track.artist or "").strip()
             title = (task.track.title or "track").strip()
             raw_name = f"{artist} - {title}" if artist and artist.lower() not in title.lower() else title
-            dest = _unique_destination(out_dir, sanitize_filename(raw_name), task.format.value)
-            shutil.move(str(source), str(dest))
+            with _DEST_LOCK:
+                dest = _unique_destination(out_dir, sanitize_filename(raw_name), task.format.value)
+                shutil.move(str(source), str(dest))
             return str(dest), dest.stat().st_size
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)

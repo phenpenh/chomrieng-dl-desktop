@@ -174,6 +174,14 @@ def default_music_dir() -> str:
     return str(Path.home() / "Music" / "Chomrieng")
 
 
+def clamp_concurrency(value: object, default: int = 3) -> int:
+    try:
+        n = int(value)  # type: ignore[arg-type]
+    except Exception:
+        n = default
+    return max(1, min(5, n))
+
+
 @dataclass
 class AppSettings:
     default_format: AudioFormat = AudioFormat.MP3
@@ -184,6 +192,7 @@ class AppSettings:
     language: AppLanguage = AppLanguage.KHMER
     theme_mode: ThemeMode = ThemeMode.SYSTEM
     output_dir: str = field(default_factory=default_music_dir)
+    max_concurrent_downloads: int = 3
     last_engine_update: str = ""
 
     def to_dict(self) -> dict:
@@ -196,6 +205,7 @@ class AppSettings:
             "language": self.language.value,
             "theme_mode": self.theme_mode.value,
             "output_dir": self.output_dir,
+            "max_concurrent_downloads": clamp_concurrency(self.max_concurrent_downloads),
             "last_engine_update": self.last_engine_update,
         }
 
@@ -216,6 +226,7 @@ class AppSettings:
             language=safe_enum(AppLanguage, data.get("language"), AppLanguage.KHMER),
             theme_mode=safe_enum(ThemeMode, data.get("theme_mode"), ThemeMode.SYSTEM),
             output_dir=str(data.get("output_dir") or default_music_dir()),
+            max_concurrent_downloads=clamp_concurrency(data.get("max_concurrent_downloads", 3)),
             last_engine_update=str(data.get("last_engine_update", "")),
         )
 

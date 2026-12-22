@@ -60,6 +60,8 @@ class AppStrings:
     confirm_delete_title: str
     confirm_delete_body: str
     save_folder_label: str
+    concurrent_downloads_label: str
+    concurrent_downloads_unit: str
     settings_defaults: str
     settings_metadata: str
     settings_app: str
@@ -139,6 +141,8 @@ KHMER = AppStrings(
     confirm_delete_title="លុបបទចម្រៀង?",
     confirm_delete_body="តើអ្នកពិតជាចង់លុបឯកសារបទចម្រៀងនេះចេញពីកុំព្យូទ័រមែនទេ?",
     save_folder_label="ទីតាំងរក្សាទុក",
+    concurrent_downloads_label="ចំនួនទាញយកព្រមគ្នា",
+    concurrent_downloads_unit="{n} បទ/ម្តង",
     settings_defaults="ការកំណត់លំនាំដើម",
     settings_metadata="គម្រប Album និង Metadata",
     settings_app="ភាសា និងផ្ទៃកម្មវិធី",
@@ -150,7 +154,7 @@ KHMER = AppStrings(
     theme_dark="ងងឹត (Dark)",
     ffmpeg_ready="FFmpeg រួចរាល់",
     ffmpeg_missing="រកមិនឃើញ FFmpeg",
-    version_label="ជំនាន់ 1.0.2 Desktop",
+    version_label="ជំនាន់ 1.0.3 Desktop",
     about_desc="បង្កើតឡើងដោយ Python, PySide6 (Qt 6), yt-dlp និង FFmpeg សម្រាប់ទាញយកបទចម្រៀង និង Playlist ជា MP3, M4A, FLAC, OPUS។",
     lossless_note="FLAC រក្សាគុណភាពដើមដោយស្វ័យប្រវត្តិ (មិនកំណត់ Bitrate ទេ)",
     playlist_title="បទចម្រៀងក្នុង Playlist",
@@ -218,6 +222,8 @@ ENGLISH = AppStrings(
     confirm_delete_title="Delete track?",
     confirm_delete_body="Remove this song file from your computer?",
     save_folder_label="Save Location",
+    concurrent_downloads_label="Simultaneous Downloads",
+    concurrent_downloads_unit="{n} at a time",
     settings_defaults="Default Format",
     settings_metadata="Cover Art & Metadata",
     settings_app="Language & Appearance",
@@ -229,7 +235,7 @@ ENGLISH = AppStrings(
     theme_dark="Dark",
     ffmpeg_ready="FFmpeg ready",
     ffmpeg_missing="FFmpeg not found",
-    version_label="Version 1.0.2 Desktop",
+    version_label="Version 1.0.3 Desktop",
     about_desc="Built with Python, PySide6 (Qt 6), yt-dlp, and FFmpeg for downloading songs and playlists in MP3, M4A, FLAC, and OPUS.",
     lossless_note="FLAC keeps original lossless quality automatically (bitrate ignored)",
     playlist_title="Playlist Tracks",
