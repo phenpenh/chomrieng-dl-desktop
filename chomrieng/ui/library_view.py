@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..models import DownloadedTrack, format_duration, format_file_size
+from ..strings import AppStrings
+from .widgets import ArtworkLabel, ImageCache
+
+
+def open_folder_in_os(path: str) -> None:
+    folder = Path(path)
+    if folder.is_file():
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer", "/select,", str(folder)])
+            return
+        folder = folder.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        os.startfile(str(folder))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(folder)])
+    else:
+        subprocess.Popen(["xdg-open", str(folder)])
+
+
+class LibraryView(QWidget):
+    play_clicked = Signal(object)
+    delete_clicked = Signal(object)
+
+    def __init__(self, image_cache: ImageCache, strings: AppStrings, output_dir: str) -> None:
+        super().__init__()
+        self._cache = image_cache
+        self._strings = strings
+        self._output_dir = output_dir
+        self._tracks: list[DownloadedTrack] = []
+        self._current_id = ""
+        self._is_playing = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 16)
+        root.setSpacing(12)
+
+        header = QHBoxLayout()
+        self.page_title = QLabel()
+        self.page_title.setObjectName("PageTitle")
+        header.addWidget(self.page_title)
+        self.count_badge = QLabel()
+        self.count_badge.setObjectName("BadgeMint")
+        self.count_badge.setVisible(False)
+        header.addSpacing(8)
+        header.addWidget(self.count_badge)
+        header.addStretch(1)
+        self.open_dir_btn = QPushButton()
+        self.open_dir_btn.setObjectName("SecondaryBtn")
+        self.open_dir_btn.clicked.connect(lambda: open_folder_in_os(self._output_dir))
+        header.addWidget(self.open_dir_btn)
+        root.addLayout(header)
+
+        self.folder_lbl = QLabel()
+        self.folder_lbl.setObjectName("MutedText")
+        root.addWidget(self.folder_lbl)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.list_container = QWidget()
+        self.list_layout = QVBoxLayout(self.list_container)
+        self.list_layout.setContentsMargins(0, 4, 6, 12)
+        self.list_layout.setSpacing(10)
+        self.scroll.setWidget(self.list_container)
+        root.addWidget(self.scroll, 1)
+
+        self.apply_strings(strings, output_dir)
+
+    def apply_strings(self, strings: AppStrings, output_dir: str | None = None) -> None:
+        self._strings = strings
+        if output_dir:
+            self._output_dir = output_dir
+        self.page_title.setText(strings.tab_library)
+        self.open_dir_btn.setText(strings.open_folder)
+        self.folder_lbl.setText(f"{strings.save_folder_label}: {self._output_dir}")
+        self._render()
+
+    def set_tracks(self, tracks: list[DownloadedTrack]) -> None:
+        self._tracks = list(tracks)
+        self.count_badge.setText(self._strings.tracks_count.format(count=len(self._tracks)))
+        self.count_badge.setVisible(bool(self._tracks))
+        self._render()
+
+    def set_playback_state(self, track_id: str, is_playing: bool) -> None:
+        self._current_id = track_id
+        self._is_playing = is_playing
+        self._render()
+
+    def _confirm_delete(self, track: DownloadedTrack) -> None:
+        s = self._strings
+        reply = QMessageBox.question(
+            self,
+            s.confirm_delete_title,
+            f"{s.confirm_delete_body}\n\n{track.title}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.delete_clicked.emit(track)
+
+    def _render(self) -> None:
+        while self.list_layout.count():
+            child = self.list_layout.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+
+        s = self._strings
+        if not self._tracks:
+            empty = QFrame()
+            empty.setObjectName("Card")
+            el = QVBoxLayout(empty)
+            el.setContentsMargins(24, 48, 24, 48)
+            el.setSpacing(8)
+            et = QLabel(s.library_empty_title)
+            et.setStyleSheet("font-size: 16px; font-weight: 700;")
+            et.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            es = QLabel(s.library_empty_subtitle)
+            es.setObjectName("MutedText")
+            es.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            es.setWordWrap(True)
+            el.addWidget(et)
+            el.addWidget(es)
+            self.list_layout.addWidget(empty)
+            self.list_layout.addStretch(1)
+            return
+
+        for track in self._tracks:
+            is_current = track.id == self._current_id
+            card = QFrame()
+            card.setObjectName("CardHighlight" if is_current else "Card")
+            row = QHBoxLayout(card)
+            row.setContentsMargins(12, 10, 14, 10)
+            row.setSpacing(12)
+
+            art = ArtworkLabel(self._cache, size=50, radius=10)
+            art.set_url(track.thumbnail_url)
+            row.addWidget(art)
+
+            meta = QVBoxLayout()
+            meta.setSpacing(2)
+            t_lbl = QLabel(track.title)
+            t_lbl.setStyleSheet("font-weight: 700;")
+            t_lbl.setWordWrap(True)
+            meta.addWidget(t_lbl)
+
+            sub_parts = [track.artist]
+            dur = format_duration(track.duration_sec)
+            if dur:
+                sub_parts.append(dur)
+            sub_lbl = QLabel(" • ".join(p for p in sub_parts if p))
+            sub_lbl.setObjectName("MutedText")
+            meta.addWidget(sub_lbl)
+
+            badge_row = QHBoxLayout()
+            fmt_badge = QLabel(track.format.upper())
+            fmt_badge.setObjectName("Badge")
+            badge_row.addWidget(fmt_badge)
+            if track.file_size_bytes > 0:
+                sz = QLabel(format_file_size(track.file_size_bytes))
+                sz.setObjectName("MutedText")
+                badge_row.addWidget(sz)
+            badge_row.addStretch(1)
+            meta.addLayout(badge_row)
+            row.addLayout(meta, 1)
+
+            play_btn = QPushButton("⏸" if (is_current and self._is_playing) else "▶")
+            play_btn.setObjectName("PrimaryBtn")
+            play_btn.setFixedWidth(44)
+            play_btn.clicked.connect(lambda _=False, t=track: self.play_clicked.emit(t))
+            row.addWidget(play_btn)
+
+            show_btn = QPushButton(s.reveal_file)
+            show_btn.setObjectName("SecondaryBtn")
+            show_btn.clicked.connect(lambda _=False, p=track.file_path: open_folder_in_os(p))
+            row.addWidget(show_btn)
+
+            del_btn = QPushButton(s.delete)
+            del_btn.setObjectName("DangerBtn")
+            del_btn.clicked.connect(lambda _=False, t=track: self._confirm_delete(t))
+            row.addWidget(del_btn)
+
+            self.list_layout.addWidget(card)
+        self.list_layout.addStretch(1)

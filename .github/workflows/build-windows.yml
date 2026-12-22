@@ -1,0 +1,84 @@
+name: Build Windows Desktop App
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run unit tests
+        run: python -m pytest -v
+
+      - name: Download static FFmpeg (ffmpeg.exe + ffprobe.exe)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          $zipPath = "$env:TEMP\ffmpeg.zip"
+          $extractPath = "$env:TEMP\ffmpeg_extract"
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zipPath -UseBasicParsing
+          Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
+          $ffmpegExe = Get-ChildItem -Path $extractPath -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $ffprobeExe = Get-ChildItem -Path $extractPath -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          Copy-Item $ffmpegExe.FullName -Destination "bin\ffmpeg.exe" -Force
+          Copy-Item $ffprobeExe.FullName -Destination "bin\ffprobe.exe" -Force
+          Get-ChildItem bin
+
+      - name: Build portable Windows app with PyInstaller
+        run: pyinstaller ChomriengDL.spec --noconfirm
+
+      - name: Package ChomriengDL-Windows-x64.zip
+        shell: pwsh
+        run: |
+          $readme = @"
+          Chomrieng DL Desktop v1.0.0 (Windows x64)
+          -----------------------------------------
+          1. Keep all files inside this folder together.
+          2. Double-click ChomriengDL.exe to launch.
+          3. If Windows SmartScreen appears, click 'More info' -> 'Run anyway'.
+          4. Downloaded songs are saved to Music\Chomrieng by default.
+          "@
+          Set-Content -Path "dist\ChomriengDL\HOW_TO_RUN.txt" -Value $readme -Encoding UTF8
+          Compress-Archive -Path "dist\ChomriengDL\*" -DestinationPath "ChomriengDL-Windows-x64.zip" -Force
+          Get-Item "ChomriengDL-Windows-x64.zip" | Select-Object Name, Length
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChomriengDL-Windows-x64
+          path: ChomriengDL-Windows-x64.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: "Chomrieng DL Desktop v1.0.0 (Windows)"
+          body: |
+            Portable Windows 10/11 desktop app (`ChomriengDL.exe` with bundled FFmpeg + yt-dlp).
+            Extract `ChomriengDL-Windows-x64.zip` and double-click `ChomriengDL.exe`.
+          files: ChomriengDL-Windows-x64.zip
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

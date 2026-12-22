@@ -1,0 +1,486 @@
+from __future__ import annotations
+
+import threading
+from collections import OrderedDict
+
+import requests
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtGui import QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..models import (
+    AppLanguage,
+    AppSettings,
+    AudioFormat,
+    AudioQuality,
+    PlaylistInfo,
+    TrackItem,
+    format_duration,
+)
+from ..strings import AppStrings
+
+
+class _ImageSignals(QObject):
+    loaded = Signal(str, bytes)
+
+
+class _ImageFetchTask(QRunnable):
+    def __init__(self, url: str, signals: _ImageSignals) -> None:
+        super().__init__()
+        self.url = url
+        self.signals = signals
+
+    def run(self) -> None:
+        try:
+            resp = requests.get(self.url, timeout=6)
+            if resp.ok and resp.content:
+                self.signals.loaded.emit(self.url, resp.content)
+        except Exception:
+            pass
+
+
+class ImageCache(QObject):
+    image_ready = Signal(str, QPixmap)
+
+    def __init__(self, max_items: int = 120) -> None:
+        super().__init__()
+        self._lock = threading.Lock()
+        self._cache: OrderedDict[str, QPixmap] = OrderedDict()
+        self._inflight: set[str] = set()
+        self._max_items = max_items
+        self._pool = QThreadPool.globalInstance()
+        self._signals = _ImageSignals()
+        self._signals.loaded.connect(self._on_loaded)
+
+    def get(self, url: str) -> QPixmap | None:
+        if not url:
+            return None
+        with self._lock:
+            pix = self._cache.get(url)
+            if pix is not None:
+                self._cache.move_to_end(url)
+                return pix
+            if url in self._inflight:
+                return None
+            self._inflight.add(url)
+        self._pool.start(_ImageFetchTask(url, self._signals))
+        return None
+
+    def _on_loaded(self, url: str, raw: bytes) -> None:
+        pix = QPixmap()
+        ok = pix.loadFromData(raw)
+        with self._lock:
+            self._inflight.discard(url)
+            if ok and not pix.isNull():
+                self._cache[url] = pix
+                self._cache.move_to_end(url)
+                while len(self._cache) > self._max_items:
+                    self._cache.popitem(last=False)
+        if ok and not pix.isNull():
+            self.image_ready.emit(url, pix)
+
+
+def _round_pixmap(source: QPixmap, size: int, radius: int) -> QPixmap:
+    scaled = source.scaled(
+        size, size, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation
+    )
+    x = max(0, (scaled.width() - size) // 2)
+    y = max(0, (scaled.height() - size) // 2)
+    cropped = scaled.copy(x, y, size, size)
+
+    out = QPixmap(size, size)
+    out.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(out)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    path = QPainterPath()
+    path.addRoundedRect(0, 0, size, size, radius, radius)
+    painter.setClipPath(path)
+    painter.drawPixmap(0, 0, cropped)
+    painter.end()
+    return out
+
+
+class ArtworkLabel(QLabel):
+    def __init__(self, image_cache: ImageCache, size: int = 56, radius: int = 10) -> None:
+        super().__init__()
+        self._cache = image_cache
+        self._size = size
+        self._radius = radius
+        self._url = ""
+        self.setFixedSize(size, size)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setText("♪")
+        self.setObjectName("Card")
+        self._cache.image_ready.connect(self._on_image_ready)
+
+    def set_url(self, url: str) -> None:
+        self._url = url or ""
+        if not self._url:
+            self.setPixmap(QPixmap())
+            self.setText("♪")
+            return
+        pix = self._cache.get(self._url)
+        if pix is not None:
+            self.setText("")
+            self.setPixmap(_round_pixmap(pix, self._size, self._radius))
+        else:
+            self.setPixmap(QPixmap())
+            self.setText("♪")
+
+    def _on_image_ready(self, url: str, pix: QPixmap) -> None:
+        if url == self._url:
+            self.setText("")
+            self.setPixmap(_round_pixmap(pix, self._size, self._radius))
+
+
+class FormatDialog(QDialog):
+    def __init__(
+        self,
+        parent: QWidget,
+        track: TrackItem,
+        settings: AppSettings,
+        strings: AppStrings,
+        image_cache: ImageCache,
+    ) -> None:
+        super().__init__(parent)
+        self.strings = strings
+        self.settings = settings
+        self.setWindowTitle(strings.start_download)
+        self.setMinimumWidth(460)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(14)
+
+        # Header
+        header = QHBoxLayout()
+        art = ArtworkLabel(image_cache, size=62, radius=12)
+        art.set_url(track.thumbnail_url)
+        header.addWidget(art)
+        info = QVBoxLayout()
+        title_lbl = QLabel(track.title)
+        title_lbl.setWordWrap(True)
+        title_lbl.setStyleSheet("font-size: 15px; font-weight: 700;")
+        meta_parts = [track.artist]
+        dur = format_duration(track.duration_sec)
+        if dur:
+            meta_parts.append(dur)
+        sub_lbl = QLabel(" • ".join(p for p in meta_parts if p))
+        sub_lbl.setObjectName("MutedText")
+        info.addWidget(title_lbl)
+        info.addWidget(sub_lbl)
+        header.addLayout(info, 1)
+        layout.addLayout(header)
+
+        # Format
+        fmt_lbl = QLabel(strings.audio_format)
+        fmt_lbl.setStyleSheet("font-weight: 700;")
+        layout.addWidget(fmt_lbl)
+        self.format_combo = QComboBox()
+        for fmt in AudioFormat:
+            self.format_combo.addItem(fmt.label, fmt)
+        self.format_combo.setCurrentIndex(list(AudioFormat).index(settings.default_format))
+        layout.addWidget(self.format_combo)
+
+        self.fmt_desc = QLabel()
+        self.fmt_desc.setObjectName("MutedText")
+        layout.addWidget(self.fmt_desc)
+
+        # Quality
+        qual_lbl = QLabel(strings.audio_quality)
+        qual_lbl.setStyleSheet("font-weight: 700;")
+        layout.addWidget(qual_lbl)
+        self.quality_combo = QComboBox()
+        for q in AudioQuality:
+            self.quality_combo.addItem(q.label, q)
+        self.quality_combo.setCurrentIndex(list(AudioQuality).index(settings.default_quality))
+        layout.addWidget(self.quality_combo)
+
+        self.lossless_note = QLabel(strings.lossless_note)
+        self.lossless_note.setObjectName("MutedText")
+        layout.addWidget(self.lossless_note)
+
+        # Options card
+        opts_card = QFrame()
+        opts_card.setObjectName("Card")
+        opts_layout = QVBoxLayout(opts_card)
+        opts_layout.setContentsMargins(14, 10, 14, 10)
+        opts_layout.setSpacing(8)
+        self.cb_thumb = QCheckBox(strings.embed_cover_art)
+        self.cb_thumb.setChecked(settings.embed_thumbnail)
+        self.cb_crop = QCheckBox(strings.crop_square)
+        self.cb_crop.setChecked(settings.crop_thumbnail_square)
+        self.cb_meta = QCheckBox(strings.embed_metadata)
+        self.cb_meta.setChecked(settings.embed_metadata)
+        opts_layout.addWidget(self.cb_thumb)
+        opts_layout.addWidget(self.cb_crop)
+        opts_layout.addWidget(self.cb_meta)
+        layout.addWidget(opts_card)
+
+        self.format_combo.currentIndexChanged.connect(self._sync_ui)
+        self.cb_thumb.toggled.connect(self._sync_ui)
+        self._sync_ui()
+
+        # Buttons
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel_btn = QPushButton(strings.cancel)
+        cancel_btn.setObjectName("SecondaryBtn")
+        cancel_btn.clicked.connect(self.reject)
+        ok_btn = QPushButton(strings.start_download)
+        ok_btn.setObjectName("PrimaryBtn")
+        ok_btn.clicked.connect(self.accept)
+        btns.addWidget(cancel_btn)
+        btns.addWidget(ok_btn)
+        layout.addLayout(btns)
+
+    def _sync_ui(self) -> None:
+        fmt: AudioFormat = self.format_combo.currentData()
+        self.fmt_desc.setText(fmt.description(self.settings.language == AppLanguage.KHMER))
+        self.quality_combo.setEnabled(fmt.supports_bitrate)
+        self.lossless_note.setVisible(not fmt.supports_bitrate)
+        self.cb_thumb.setEnabled(fmt.supports_thumbnail_embed)
+        self.cb_crop.setEnabled(fmt.supports_thumbnail_embed and self.cb_thumb.isChecked())
+
+    def selected_options(self) -> tuple[AudioFormat, AudioQuality, bool, bool, bool]:
+        return (
+            self.format_combo.currentData(),
+            self.quality_combo.currentData(),
+            self.cb_thumb.isChecked(),
+            self.cb_crop.isChecked(),
+            self.cb_meta.isChecked(),
+        )
+
+
+class PlaylistDialog(QDialog):
+    def __init__(
+        self,
+        parent: QWidget,
+        playlist: PlaylistInfo,
+        settings: AppSettings,
+        strings: AppStrings,
+        image_cache: ImageCache,
+    ) -> None:
+        super().__init__(parent)
+        self.playlist = playlist
+        self.strings = strings
+        self.setWindowTitle(strings.playlist_title)
+        self.setMinimumSize(560, 520)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(12)
+
+        # Header
+        header = QHBoxLayout()
+        art = ArtworkLabel(image_cache, size=68, radius=12)
+        art.set_url(playlist.thumbnail_url)
+        header.addWidget(art)
+        info = QVBoxLayout()
+        title_lbl = QLabel(playlist.title)
+        title_lbl.setWordWrap(True)
+        title_lbl.setStyleSheet("font-size: 16px; font-weight: 700;")
+        sub_lbl = QLabel(f"{playlist.author} • {strings.tracks_count.format(count=len(playlist.tracks))}")
+        sub_lbl.setObjectName("MutedText")
+        info.addWidget(title_lbl)
+        info.addWidget(sub_lbl)
+        header.addLayout(info, 1)
+        layout.addLayout(header)
+
+        # Format / Quality row
+        fmt_row = QHBoxLayout()
+        self.format_combo = QComboBox()
+        for fmt in AudioFormat:
+            self.format_combo.addItem(fmt.label, fmt)
+        self.format_combo.setCurrentIndex(list(AudioFormat).index(settings.default_format))
+        self.quality_combo = QComboBox()
+        for q in AudioQuality:
+            self.quality_combo.addItem(q.label, q)
+        self.quality_combo.setCurrentIndex(list(AudioQuality).index(settings.default_quality))
+        fmt_row.addWidget(QLabel(strings.audio_format))
+        fmt_row.addWidget(self.format_combo)
+        fmt_row.addSpacing(10)
+        fmt_row.addWidget(QLabel(strings.audio_quality))
+        fmt_row.addWidget(self.quality_combo)
+        fmt_row.addStretch(1)
+        self.format_combo.currentIndexChanged.connect(
+            lambda: self.quality_combo.setEnabled(self.format_combo.currentData().supports_bitrate)
+        )
+        self.quality_combo.setEnabled(settings.default_format.supports_bitrate)
+        layout.addLayout(fmt_row)
+
+        # Select / Deselect row
+        sel_row = QHBoxLayout()
+        sel_row.addWidget(QLabel(strings.playlist_title))
+        sel_row.addStretch(1)
+        self.toggle_btn = QPushButton(strings.deselect_all)
+        self.toggle_btn.setObjectName("SecondaryBtn")
+        self.toggle_btn.clicked.connect(self._toggle_all)
+        sel_row.addWidget(self.toggle_btn)
+        layout.addLayout(sel_row)
+
+        # Track list
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        container = QWidget()
+        list_layout = QVBoxLayout(container)
+        list_layout.setContentsMargins(0, 0, 6, 0)
+        list_layout.setSpacing(6)
+        self._checks: list[tuple[QCheckBox, TrackItem]] = []
+        for idx, track in enumerate(playlist.tracks, 1):
+            row = QFrame()
+            row.setObjectName("Card")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(10, 6, 10, 6)
+            dur = format_duration(track.duration_sec)
+            label_text = f"{idx}. {track.title}"
+            if track.artist:
+                label_text += f"  —  {track.artist}"
+            if dur:
+                label_text += f"  ({dur})"
+            cb = QCheckBox(label_text)
+            cb.setChecked(True)
+            cb.toggled.connect(self._update_count)
+            rl.addWidget(cb, 1)
+            list_layout.addWidget(row)
+            self._checks.append((cb, track))
+        list_layout.addStretch(1)
+        scroll.setWidget(container)
+        layout.addWidget(scroll, 1)
+
+        # Action buttons
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel_btn = QPushButton(strings.cancel)
+        cancel_btn.setObjectName("SecondaryBtn")
+        cancel_btn.clicked.connect(self.reject)
+        self.ok_btn = QPushButton()
+        self.ok_btn.setObjectName("PrimaryBtn")
+        self.ok_btn.clicked.connect(self.accept)
+        btns.addWidget(cancel_btn)
+        btns.addWidget(self.ok_btn)
+        layout.addLayout(btns)
+        self._update_count()
+
+    def _toggle_all(self) -> None:
+        all_checked = all(cb.isChecked() for cb, _ in self._checks)
+        for cb, _ in self._checks:
+            cb.setChecked(not all_checked)
+        self._update_count()
+
+    def _update_count(self) -> None:
+        count = sum(1 for cb, _ in self._checks if cb.isChecked())
+        all_checked = count == len(self._checks) and count > 0
+        self.toggle_btn.setText(self.strings.deselect_all if all_checked else self.strings.select_all)
+        self.ok_btn.setEnabled(count > 0)
+        self.ok_btn.setText(
+            f"{self.strings.download_all} ({count})"
+            if all_checked
+            else self.strings.download_selected.format(count=count)
+        )
+
+    def selected(self) -> tuple[list[TrackItem], AudioFormat, AudioQuality]:
+        tracks = [t for cb, t in self._checks if cb.isChecked()]
+        return tracks, self.format_combo.currentData(), self.quality_combo.currentData()
+
+
+class MiniPlayerBar(QFrame):
+    toggle_play = Signal()
+    prev_clicked = Signal()
+    next_clicked = Signal()
+    seek_requested = Signal(float)
+    close_clicked = Signal()
+
+    def __init__(self, image_cache: ImageCache) -> None:
+        super().__init__()
+        self.setObjectName("MiniPlayer")
+        self._seeking = False
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 10, 16, 10)
+        layout.setSpacing(12)
+
+        self.artwork = ArtworkLabel(image_cache, size=44, radius=8)
+        layout.addWidget(self.artwork)
+
+        meta = QVBoxLayout()
+        meta.setSpacing(2)
+        self.title_lbl = QLabel("")
+        self.title_lbl.setStyleSheet("font-weight: 700;")
+        self.artist_lbl = QLabel("")
+        self.artist_lbl.setObjectName("MutedText")
+        meta.addWidget(self.title_lbl)
+        meta.addWidget(self.artist_lbl)
+        layout.addLayout(meta, 1)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(6)
+        self.prev_btn = QPushButton("⏮")
+        self.prev_btn.setObjectName("SecondaryBtn")
+        self.prev_btn.setFixedSize(34, 34)
+        self.prev_btn.clicked.connect(self.prev_clicked.emit)
+
+        self.play_btn = QPushButton("⏸")
+        self.play_btn.setObjectName("PrimaryBtn")
+        self.play_btn.setFixedSize(40, 34)
+        self.play_btn.clicked.connect(self.toggle_play.emit)
+
+        self.next_btn = QPushButton("⏭")
+        self.next_btn.setObjectName("SecondaryBtn")
+        self.next_btn.setFixedSize(34, 34)
+        self.next_btn.clicked.connect(self.next_clicked.emit)
+        controls.addWidget(self.prev_btn)
+        controls.addWidget(self.play_btn)
+        controls.addWidget(self.next_btn)
+        layout.addLayout(controls)
+
+        self.time_lbl = QLabel("0:00")
+        self.time_lbl.setObjectName("MutedText")
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(0, 1000)
+        self.slider.setFixedWidth(180)
+        self.slider.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
+        self.slider.sliderReleased.connect(self._on_seek_released)
+        layout.addWidget(self.time_lbl)
+        layout.addWidget(self.slider)
+
+        self.close_btn = QPushButton("✕")
+        self.close_btn.setObjectName("SecondaryBtn")
+        self.close_btn.setFixedSize(30, 30)
+        self.close_btn.clicked.connect(self.close_clicked.emit)
+        layout.addWidget(self.close_btn)
+
+        self.setVisible(False)
+
+    def _on_seek_released(self) -> None:
+        self._seeking = False
+        self.seek_requested.emit(self.slider.value() / 1000.0)
+
+    def update_track(self, title: str, artist: str, thumb_url: str, is_playing: bool) -> None:
+        self.title_lbl.setText(title)
+        self.artist_lbl.setText(artist)
+        self.artwork.set_url(thumb_url)
+        self.play_btn.setText("⏸" if is_playing else "▶")
+        self.setVisible(True)
+
+    def update_playing(self, is_playing: bool) -> None:
+        self.play_btn.setText("⏸" if is_playing else "▶")
+
+    def update_position(self, pos_ms: int, dur_ms: int) -> None:
+        self.time_lbl.setText(
+            f"{format_duration(pos_ms // 1000) or '0:00'} / {format_duration(dur_ms // 1000) or '0:00'}"
+        )
+        if not self._seeking and dur_ms > 0:
+            self.slider.setValue(int((pos_ms / dur_ms) * 1000))
