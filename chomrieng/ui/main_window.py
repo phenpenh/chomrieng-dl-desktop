@@ -309,11 +309,15 @@ class MainWindow(QMainWindow):
         self.search_view.set_results(items, error=error)
 
     def _resolve_url(self, url: str) -> None:
-        self.search_view.set_loading(True, playlist=True)
+        from ..engine import is_playlist_url, normalize_url
+
+        clean = normalize_url(url) or url.strip()
+        self.search_view.set_query_text(clean)
+        self.search_view.set_loading(True, playlist=is_playlist_url(clean))
 
         def job() -> None:
             try:
-                info = self.engine.resolve_url(url)
+                info = self.engine.resolve_url(clean)
                 self.signals.resolve_done.emit(info, "")
             except Exception as exc:
                 self.signals.resolve_done.emit(None, str(exc))
@@ -321,12 +325,18 @@ class MainWindow(QMainWindow):
         self.pool.start(_FuncTask(job))
 
     def _on_resolve_done(self, info: PlaylistInfo | None, error: str) -> None:
+        from ..engine import is_playlist_url
+
         self.search_view.set_loading(False)
         s = get_strings(self.settings.language)
         if error or info is None:
-            self._show_toast(f"{s.error_occurred}: {error}")
+            msg = f"{s.error_occurred}: {error}"
+            self.search_view.set_results([], error=msg)
+            self._show_toast(msg)
             return
-        if len(info.tracks) == 1 and "playlist" not in info.url.lower():
+        # Also show resolved track(s) in the search results list so the user always sees it clearly
+        self.search_view.set_results(info.tracks)
+        if len(info.tracks) == 1 and not is_playlist_url(info.url):
             self._open_track_dialog(info.tracks[0])
         else:
             dlg = PlaylistDialog(self, info, self.settings, s, self.image_cache)

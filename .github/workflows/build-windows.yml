@@ -30,18 +30,26 @@ jobs:
       - name: Run unit tests
         run: python -m pytest -v
 
-      - name: Download static FFmpeg (ffmpeg.exe + ffprobe.exe)
+      - name: Download static FFmpeg + Deno JS runtime
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path bin | Out-Null
-          $zipPath = "$env:TEMP\ffmpeg.zip"
-          $extractPath = "$env:TEMP\ffmpeg_extract"
-          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zipPath -UseBasicParsing
-          Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
-          $ffmpegExe = Get-ChildItem -Path $extractPath -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
-          $ffprobeExe = Get-ChildItem -Path $extractPath -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
-          Copy-Item $ffmpegExe.FullName -Destination "bin\ffmpeg.exe" -Force
-          Copy-Item $ffprobeExe.FullName -Destination "bin\ffprobe.exe" -Force
+
+          # FFmpeg + ffprobe
+          $ffZip = "$env:TEMP\ffmpeg.zip"
+          $ffDir = "$env:TEMP\ffmpeg_extract"
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $ffZip -UseBasicParsing
+          Expand-Archive -Path $ffZip -DestinationPath $ffDir -Force
+          Copy-Item (Get-ChildItem -Path $ffDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1).FullName -Destination "bin\ffmpeg.exe" -Force
+          Copy-Item (Get-ChildItem -Path $ffDir -Recurse -Filter "ffprobe.exe" | Select-Object -First 1).FullName -Destination "bin\ffprobe.exe" -Force
+
+          # Deno (JavaScript runtime required by yt-dlp 2026+ for YouTube extraction)
+          $denoZip = "$env:TEMP\deno.zip"
+          $denoDir = "$env:TEMP\deno_extract"
+          Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile $denoZip -UseBasicParsing
+          Expand-Archive -Path $denoZip -DestinationPath $denoDir -Force
+          Copy-Item (Get-ChildItem -Path $denoDir -Recurse -Filter "deno.exe" | Select-Object -First 1).FullName -Destination "bin\deno.exe" -Force
+
           Get-ChildItem bin
 
       - name: Build portable Windows app with PyInstaller
@@ -51,12 +59,13 @@ jobs:
         shell: pwsh
         run: |
           $readme = @"
-          Chomrieng DL Desktop v1.0.0 (Windows x64)
+          Chomrieng DL Desktop v1.0.1 (Windows x64)
           -----------------------------------------
           1. Keep all files inside this folder together.
           2. Double-click ChomriengDL.exe to launch.
           3. If Windows SmartScreen appears, click 'More info' -> 'Run anyway'.
           4. Downloaded songs are saved to Music\Chomrieng by default.
+          5. Includes bundled FFmpeg, Deno JS runtime, yt-dlp-ejs, and mutagen.
           "@
           Set-Content -Path "dist\ChomriengDL\HOW_TO_RUN.txt" -Value $readme -Encoding UTF8
           Compress-Archive -Path "dist\ChomriengDL\*" -DestinationPath "ChomriengDL-Windows-x64.zip" -Force
@@ -72,11 +81,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: "Chomrieng DL Desktop v1.0.0 (Windows)"
+          tag_name: v1.0.1
+          name: "Chomrieng DL Desktop v1.0.1 (Windows)"
           body: |
-            Portable Windows 10/11 desktop app (`ChomriengDL.exe` with bundled FFmpeg + yt-dlp).
-            Extract `ChomriengDL-Windows-x64.zip` and double-click `ChomriengDL.exe`.
+            ### Fixed in v1.0.1
+            - Fixed pasting YouTube Music / YouTube links (supports share text, missing `https://`, `youtu.be`, `shorts`, and instant `oEmbed` lookup).
+            - Fixed song downloads by bundling **Deno JS runtime**, **yt-dlp-ejs**, and **mutagen** + automatic fallback strategies (`android_vr`, no-crop fallback).
+            - Clear error feedback right inside Search when a link cannot be resolved.
           files: ChomriengDL-Windows-x64.zip
           draft: false
           prerelease: false

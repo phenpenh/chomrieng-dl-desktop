@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import sys
 import tempfile
 import threading
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Callable
 
@@ -20,70 +23,148 @@ from .models import (
 )
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-_URL_RE = re.compile(r"https?://\S+")
-_LIST_RE = re.compile(r"[?&]list=([^&]+)")
+_URL_RE = re.compile(r"(?:https?://)?(?:www\.|music\.|m\.)?(?:youtube\.com|youtu\.be)/\S+", re.IGNORECASE)
+_HTTP_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_LIST_RE = re.compile(r"[?&]list=([^&#]+)")
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 class DownloadCancelled(Exception):
     """Raised when the user cancels an active download."""
 
 
-def find_ffmpeg_dir() -> str | None:
-    """Locate ffmpeg/ffprobe bundled inside PyInstaller package, beside exe, or on PATH."""
-    exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
-
-    candidates: list[Path] = []
+def _candidate_bin_dirs() -> list[Path]:
+    dirs: list[Path] = []
     if getattr(sys, "frozen", False):
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
-            candidates.append(Path(meipass) / "bin")
-            candidates.append(Path(meipass))
+            dirs.append(Path(meipass) / "bin")
+            dirs.append(Path(meipass))
         exe_dir = Path(sys.executable).resolve().parent
-        candidates.append(exe_dir / "bin")
-        candidates.append(exe_dir)
+        dirs.append(exe_dir / "bin")
+        dirs.append(exe_dir)
     else:
         root = Path(__file__).resolve().parent.parent
-        candidates.append(root / "bin")
+        dirs.append(root / "bin")
+    return dirs
 
-    for folder in candidates:
+
+def find_ffmpeg_dir() -> str | None:
+    """Locate ffmpeg/ffprobe bundled inside PyInstaller package, beside exe, or on PATH."""
+    exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+    for folder in _candidate_bin_dirs():
         if (folder / exe_name).is_file():
             return str(folder)
-
     system_ffmpeg = shutil.which("ffmpeg")
     if system_ffmpeg:
         return str(Path(system_ffmpeg).parent)
     return None
 
 
-def is_url(input_text: str) -> bool:
-    s = (input_text or "").strip().lower()
-    return (
-        s.startswith("http://")
-        or s.startswith("https://")
-        or "youtube.com/" in s
-        or "youtu.be/" in s
-    )
+def find_js_runtimes() -> dict[str, dict]:
+    """Find bundled deno.exe (preferred by yt-dlp 2026+) or system deno/node for YouTube JS challenges."""
+    deno_name = "deno.exe" if sys.platform == "win32" else "deno"
+    for folder in _candidate_bin_dirs():
+        candidate = folder / deno_name
+        if candidate.is_file():
+            return {"deno": {"path": str(candidate)}}
+
+    system_deno = shutil.which("deno")
+    if system_deno:
+        return {"deno": {"path": system_deno}}
+
+    system_node = shutil.which("node")
+    if system_node:
+        return {"node": {"path": system_node}}
+    return {}
 
 
 def extract_url(text: str) -> str | None:
-    match = _URL_RE.search(text or "")
+    """Extract and clean a URL from pasted text (supports share text and missing https://)."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    match = _HTTP_URL_RE.search(raw) or _URL_RE.search(raw)
     if not match:
         return None
-    return match.group(0).rstrip(".,)]")
+    url = match.group(0).rstrip(".,);]>\"'")
+    if not url.lower().startswith(("http://", "https://")):
+        url = f"https://{url}"
+    return url
+
+
+def normalize_url(text: str) -> str | None:
+    return extract_url(text)
+
+
+def is_url(input_text: str) -> bool:
+    return extract_url(input_text) is not None
+
+
+def extract_video_id(url: str) -> str | None:
+    cleaned = extract_url(url) or (url or "").strip()
+    try:
+        parsed = urllib.parse.urlparse(cleaned)
+    except Exception:
+        return None
+    host = (parsed.hostname or "").lower()
+    if host.endswith("youtu.be"):
+        vid = parsed.path.strip("/").split("/")[0]
+        return vid if _VIDEO_ID_RE.match(vid) else None
+    if "youtube.com" in host:
+        qs = urllib.parse.parse_qs(parsed.query)
+        if "v" in qs and qs["v"] and _VIDEO_ID_RE.match(qs["v"][0]):
+            return qs["v"][0]
+        parts = [p for p in parsed.path.split("/") if p]
+        if len(parts) >= 2 and parts[0] in ("shorts", "embed", "live", "v"):
+            if _VIDEO_ID_RE.match(parts[1]):
+                return parts[1]
+    return None
 
 
 def is_playlist_url(url: str) -> bool:
-    lower = (url or "").lower()
+    cleaned = extract_url(url) or (url or "").strip()
+    lower = cleaned.lower()
     if "/playlist?" in lower or "/playlist&" in lower:
         return True
-    match = _LIST_RE.search(url or "")
+    match = _LIST_RE.search(cleaned)
     if not match:
         return False
     list_id = match.group(1)
-    has_video = "watch?v=" in lower or "youtu.be/" in lower
-    if has_video and (list_id.startswith("RD") or list_id.startswith("LL")):
+    has_video = extract_video_id(cleaned) is not None
+    # Auto-generated radio mixes / liked mixes on a watch?v= link should resolve as the song
+    if has_video and (list_id.startswith(("RD", "LL", "UL"))):
         return False
     return bool(list_id)
+
+
+def _fetch_oembed(video_url: str) -> TrackItem | None:
+    vid = extract_video_id(video_url)
+    if not vid:
+        return None
+    try:
+        target = f"https://www.youtube.com/oembed?url={urllib.parse.quote(f'https://music.youtube.com/watch?v={vid}', safe='')}&format=json"
+        req = urllib.request.Request(
+            target,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        title = str(data.get("title") or "").strip()
+        if not title:
+            return None
+        author = str(data.get("author_name") or "YouTube Music").strip()
+        thumb = str(data.get("thumbnail_url") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
+        return TrackItem(
+            id=vid,
+            title=title,
+            artist=author,
+            thumbnail_url=thumb,
+            url=f"https://music.youtube.com/watch?v={vid}",
+            is_playlist=False,
+        )
+    except Exception:
+        return None
 
 
 def _unique_destination(folder: Path, base_name: str, ext: str) -> Path:
@@ -102,6 +183,7 @@ def _clean_ansi(text: str) -> str:
 class YtDlpEngine:
     def __init__(self) -> None:
         self.ffmpeg_dir = find_ffmpeg_dir()
+        self.js_runtimes = find_js_runtimes()
 
     def ytdlp_version(self) -> str:
         try:
@@ -119,7 +201,7 @@ class YtDlpEngine:
             if search_filter == SearchFilter.PLAYLISTS
             else f"ytsearch15:{query.strip()}"
         )
-        opts = {
+        opts: dict = {
             "quiet": True,
             "no_warnings": True,
             "extract_flat": True,
@@ -138,19 +220,43 @@ class YtDlpEngine:
                 results.append(item)
         return results
 
-    def resolve_url(self, url: str) -> PlaylistInfo:
+    def resolve_url(self, raw_url: str) -> PlaylistInfo:
         import yt_dlp
 
-        clean_url = url.strip()
+        clean_url = normalize_url(raw_url)
+        if not clean_url:
+            raise RuntimeError("Invalid YouTube / YouTube Music link.")
+
         playlist_mode = is_playlist_url(clean_url)
-        opts = {
+
+        # Fast path (~0.08s, immune to JS/bot checks) for single track links via oEmbed
+        if not playlist_mode:
+            vid = extract_video_id(clean_url)
+            if vid:
+                quick = _fetch_oembed(clean_url)
+                if quick is not None:
+                    return PlaylistInfo(
+                        id=quick.id,
+                        title=quick.title,
+                        author=quick.artist,
+                        url=quick.url,
+                        thumbnail_url=quick.thumbnail_url,
+                        tracks=[quick],
+                    )
+                clean_url = f"https://music.youtube.com/watch?v={vid}"
+
+        opts: dict = {
             "quiet": True,
             "no_warnings": True,
             "extract_flat": "in_playlist" if playlist_mode else False,
             "noplaylist": not playlist_mode,
             "skip_download": True,
             "ignoreerrors": True,
+            "remote_components": ["ejs:github"],
         }
+        if self.js_runtimes:
+            opts["js_runtimes"] = self.js_runtimes
+
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(clean_url, download=False) or {}
 
@@ -166,8 +272,10 @@ class YtDlpEngine:
                     if not item.album:
                         item.album = playlist_title
                     tracks.append(item)
+            if not tracks:
+                raise RuntimeError("No playable tracks were found in this playlist.")
             thumbs = info.get("thumbnails") or []
-            thumb = thumbs[-1].get("url", "") if thumbs else (tracks[0].thumbnail_url if tracks else "")
+            thumb = thumbs[-1].get("url", "") if thumbs else tracks[0].thumbnail_url
             return PlaylistInfo(
                 id=str(info.get("id") or clean_url),
                 title=playlist_title,
@@ -195,8 +303,6 @@ class YtDlpEngine:
         cancel_event: threading.Event,
         on_progress: Callable[[float, str, str, bool], None],
     ) -> tuple[str, int]:
-        import yt_dlp
-
         out_dir = Path(task.output_dir or (Path.home() / "Music" / "Chomrieng"))
         out_dir.mkdir(parents=True, exist_ok=True)
         ffmpeg_loc = self.ffmpeg_dir or find_ffmpeg_dir()
@@ -204,6 +310,80 @@ class YtDlpEngine:
             raise RuntimeError(
                 "FFmpeg was not found. Please reinstall the full Chomrieng DL bundle or install FFmpeg on PATH."
             )
+
+        # Normalize URL before passing to yt-dlp
+        target_url = normalize_url(task.track.url) or task.track.url
+        vid = extract_video_id(target_url)
+        if vid:
+            target_url = f"https://www.youtube.com/watch?v={vid}"
+
+        # Refresh runtimes in case user installed deno/node later
+        js_runtimes = self.js_runtimes or find_js_runtimes()
+
+        strategies: list[dict] = [
+            {
+                "format": "bestaudio/best",
+                "extractor_args": None,
+                "use_thumb": task.embed_thumbnail and task.format.supports_thumbnail_embed,
+                "crop": task.crop_thumbnail_square,
+            },
+            {
+                # Reliable fallback when JS challenge or 403 hits web formats
+                "format": "bestaudio[ext=m4a]/bestaudio/18/best",
+                "extractor_args": {"youtube": {"player_client": ["android_vr"]}},
+                "use_thumb": task.embed_thumbnail and task.format.supports_thumbnail_embed,
+                "crop": False,
+            },
+            {
+                # Final safety fallback without thumbnail embedding
+                "format": "bestaudio/18/best",
+                "extractor_args": {"youtube": {"player_client": ["android_vr"]}},
+                "use_thumb": False,
+                "crop": False,
+            },
+        ]
+
+        last_error: Exception | None = None
+        for strat in strategies:
+            if cancel_event.is_set():
+                raise DownloadCancelled("Download cancelled by user")
+            try:
+                return self._run_download_attempt(
+                    target_url=target_url,
+                    task=task,
+                    out_dir=out_dir,
+                    ffmpeg_loc=ffmpeg_loc,
+                    js_runtimes=js_runtimes,
+                    fmt_selector=strat["format"],
+                    extractor_args=strat["extractor_args"],
+                    use_thumb=strat["use_thumb"],
+                    crop_square=strat["crop"],
+                    cancel_event=cancel_event,
+                    on_progress=on_progress,
+                )
+            except DownloadCancelled:
+                raise
+            except Exception as exc:
+                last_error = exc
+                continue
+
+        raise RuntimeError(str(last_error) if last_error else "Download failed")
+
+    def _run_download_attempt(
+        self,
+        target_url: str,
+        task: DownloadTask,
+        out_dir: Path,
+        ffmpeg_loc: str,
+        js_runtimes: dict[str, dict],
+        fmt_selector: str,
+        extractor_args: dict | None,
+        use_thumb: bool,
+        crop_square: bool,
+        cancel_event: threading.Event,
+        on_progress: Callable[[float, str, str, bool], None],
+    ) -> tuple[str, int]:
+        import yt_dlp
 
         work_dir = Path(tempfile.mkdtemp(prefix="chomrieng_"))
         try:
@@ -217,15 +397,13 @@ class YtDlpEngine:
             if task.embed_metadata:
                 postprocessors.append({"key": "FFmpegMetadata", "add_metadata": True})
 
-            use_thumb = task.embed_thumbnail and task.format.supports_thumbnail_embed
             if use_thumb:
                 postprocessors.append({"key": "FFmpegThumbnailsConvertor", "format": "jpg"})
                 postprocessors.append({"key": "EmbedThumbnail"})
 
             pp_args: dict[str, list[str]] = {}
-            if use_thumb and task.crop_thumbnail_square:
-                # Passing raw list directly to yt-dlp API avoids any shell/shlex quoting issues.
-                pp_args["thumbnailsconvertor"] = [
+            if use_thumb and crop_square:
+                pp_args["thumbnailsconvertor+ffmpeg_o"] = [
                     "-c:v",
                     "mjpeg",
                     "-qmin",
@@ -258,13 +436,17 @@ class YtDlpEngine:
                     on_progress(0.97, "", "", True)
 
             ydl_opts: dict = {
-                "format": "bestaudio/best",
+                "format": fmt_selector,
                 "noplaylist": True,
                 "outtmpl": str(work_dir / "%(id)s.%(ext)s"),
                 "writethumbnail": use_thumb,
                 "postprocessors": postprocessors,
                 "postprocessor_args": pp_args,
                 "ffmpeg_location": ffmpeg_loc,
+                "remote_components": ["ejs:github"],
+                "retries": 3,
+                "fragment_retries": 3,
+                "socket_timeout": 20,
                 "progress_hooks": [progress_hook],
                 "postprocessor_hooks": [postprocessor_hook],
                 "quiet": True,
@@ -273,9 +455,13 @@ class YtDlpEngine:
                 "restrictfilenames": True,
                 "nocolor": True,
             }
+            if js_runtimes:
+                ydl_opts["js_runtimes"] = js_runtimes
+            if extractor_args:
+                ydl_opts["extractor_args"] = extractor_args
 
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([task.track.url])
+                ydl.download([target_url])
 
             if cancel_event.is_set():
                 raise DownloadCancelled("Download cancelled by user")

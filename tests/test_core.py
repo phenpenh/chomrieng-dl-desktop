@@ -37,14 +37,23 @@ def test_sanitize_filename_keeps_khmer():
 
 
 def test_url_and_playlist_detection():
+    from chomrieng.engine import extract_video_id, normalize_url
+
     assert is_url("https://music.youtube.com/watch?v=4adgQhWKoLk")
-    assert is_url("https://youtu.be/abc123")
+    assert is_url("https://youtu.be/4adgQhWKoLk")
+    assert is_url("music.youtube.com/watch?v=4adgQhWKoLk")
+    assert is_url("Check out https://music.youtube.com/watch?v=4adgQhWKoLk")
     assert not is_url("TEPPISETH How Dare You")
+
+    assert normalize_url("music.youtube.com/watch?v=4adgQhWKoLk") == "https://music.youtube.com/watch?v=4adgQhWKoLk"
+    assert extract_video_id("https://music.youtube.com/watch?v=4adgQhWKoLk&si=xyz") == "4adgQhWKoLk"
+    assert extract_video_id("https://youtu.be/4adgQhWKoLk?si=xyz") == "4adgQhWKoLk"
+    assert extract_video_id("https://youtube.com/shorts/4adgQhWKoLk") == "4adgQhWKoLk"
 
     assert is_playlist_url("https://music.youtube.com/playlist?list=PLZ7ItSoZQRjGnjYMduQt")
     assert not is_playlist_url("https://music.youtube.com/watch?v=4adgQhWKoLk&list=RD4adgQhWKoLk")
-    assert is_playlist_url("https://music.youtube.com/watch?v=abc&list=PL12345")
-    assert extract_url("Check out https://music.youtube.com/watch?v=abc).") == "https://music.youtube.com/watch?v=abc"
+    assert is_playlist_url("https://music.youtube.com/watch?v=4adgQhWKoLk&list=PL12345")
+    assert extract_url("Check out https://music.youtube.com/watch?v=4adgQhWKoLk).") == "https://music.youtube.com/watch?v=4adgQhWKoLk"
 
 
 def test_verified_search_params_present():

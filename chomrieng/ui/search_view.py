@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..engine import is_url
 from ..models import SearchFilter, TrackItem, format_duration
 from ..strings import AppStrings
 from .widgets import ArtworkLabel, ImageCache
@@ -173,7 +174,7 @@ class SearchView(QWidget):
     def _on_text_changed(self, text: str) -> None:
         self.clear_btn.setVisible(bool(text))
         trimmed = text.strip()
-        if len(trimmed) < 2 or trimmed.startswith(("http://", "https://")):
+        if len(trimmed) < 2 or is_url(trimmed):
             self._suggest_timer.stop()
             self.set_suggestions([])
             return
@@ -181,7 +182,7 @@ class SearchView(QWidget):
 
     def _emit_suggest_query(self) -> None:
         text = self.search_input.text().strip()
-        if len(text) >= 2:
+        if len(text) >= 2 and not is_url(text):
             self.query_typed.emit(text)
 
     def _pick_suggestion(self, text: str) -> None:
@@ -221,7 +222,7 @@ class SearchView(QWidget):
         self.playlists_chip.setChecked(flt == SearchFilter.PLAYLISTS)
         self.filter_changed.emit(flt)
         text = self.search_input.text().strip()
-        if text and not text.startswith(("http://", "https://")):
+        if text and not is_url(text):
             self.search_submitted.emit(text, flt)
 
     def _render_results(self) -> None:

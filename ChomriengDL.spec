@@ -1,16 +1,36 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
-import sys
+from PyInstaller.utils.hooks import collect_all
 
 project_root = Path(SPECPATH)
 datas = [
     (str(project_root / "assets"), "assets"),
 ]
 binaries = []
+hiddenimports = [
+    "yt_dlp",
+    "yt_dlp.extractor",
+    "yt_dlp.postprocessor",
+    "mutagen",
+    "mutagen.id3",
+    "mutagen.mp3",
+    "mutagen.mp4",
+    "mutagen.flac",
+    "mutagen.oggopus",
+]
+
+for pkg in ("yt_dlp_ejs",):
+    try:
+        pkg_datas, pkg_bins, pkg_hidden = collect_all(pkg)
+        datas += pkg_datas
+        binaries += pkg_bins
+        hiddenimports += pkg_hidden
+    except Exception:
+        pass
 
 bin_dir = project_root / "bin"
 if bin_dir.is_dir():
-    for name in ("ffmpeg.exe", "ffprobe.exe", "ffmpeg", "ffprobe"):
+    for name in ("ffmpeg.exe", "ffprobe.exe", "deno.exe", "ffmpeg", "ffprobe", "deno"):
         candidate = bin_dir / name
         if candidate.is_file():
             binaries.append((str(candidate), "bin"))
@@ -20,11 +40,7 @@ a = Analysis(
     pathex=[str(project_root)],
     binaries=binaries,
     datas=datas,
-    hiddenimports=[
-        "yt_dlp",
-        "yt_dlp.extractor",
-        "yt_dlp.postprocessor",
-    ],
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
