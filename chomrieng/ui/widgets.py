@@ -247,7 +247,7 @@ class FormatDialog(QDialog):
         layout.addLayout(btns)
 
     def _sync_ui(self) -> None:
-        fmt: AudioFormat = self.format_combo.currentData()
+        fmt = AudioFormat(self.format_combo.currentData())
         self.fmt_desc.setText(fmt.description(self.settings.language == AppLanguage.KHMER))
         self.quality_combo.setEnabled(fmt.supports_bitrate)
         self.lossless_note.setVisible(not fmt.supports_bitrate)
@@ -256,8 +256,8 @@ class FormatDialog(QDialog):
 
     def selected_options(self) -> tuple[AudioFormat, AudioQuality, bool, bool, bool]:
         return (
-            self.format_combo.currentData(),
-            self.quality_combo.currentData(),
+            AudioFormat(self.format_combo.currentData()),
+            AudioQuality(self.quality_combo.currentData()),
             self.cb_thumb.isChecked(),
             self.cb_crop.isChecked(),
             self.cb_meta.isChecked(),
@@ -316,7 +316,9 @@ class PlaylistDialog(QDialog):
         fmt_row.addWidget(self.quality_combo)
         fmt_row.addStretch(1)
         self.format_combo.currentIndexChanged.connect(
-            lambda: self.quality_combo.setEnabled(self.format_combo.currentData().supports_bitrate)
+            lambda: self.quality_combo.setEnabled(
+                AudioFormat(self.format_combo.currentData()).supports_bitrate
+            )
         )
         self.quality_combo.setEnabled(settings.default_format.supports_bitrate)
         layout.addLayout(fmt_row)
@@ -393,7 +395,11 @@ class PlaylistDialog(QDialog):
 
     def selected(self) -> tuple[list[TrackItem], AudioFormat, AudioQuality]:
         tracks = [t for cb, t in self._checks if cb.isChecked()]
-        return tracks, self.format_combo.currentData(), self.quality_combo.currentData()
+        return (
+            tracks,
+            AudioFormat(self.format_combo.currentData()),
+            AudioQuality(self.quality_combo.currentData()),
+        )
 
 
 class MiniPlayerBar(QFrame):

@@ -28,6 +28,8 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Run unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python -m pytest -v
 
       - name: Download static FFmpeg + Deno JS runtime
@@ -59,7 +61,7 @@ jobs:
         shell: pwsh
         run: |
           $readme = @"
-          Chomrieng DL Desktop v1.0.1 (Windows x64)
+          Chomrieng DL Desktop v1.0.2 (Windows x64)
           -----------------------------------------
           1. Keep all files inside this folder together.
           2. Double-click ChomriengDL.exe to launch.
@@ -81,13 +83,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
-          name: "Chomrieng DL Desktop v1.0.1 (Windows)"
+          tag_name: v1.0.2
+          name: "Chomrieng DL Desktop v1.0.2 (Windows)"
           body: |
-            ### Fixed in v1.0.1
-            - Fixed pasting YouTube Music / YouTube links (supports share text, missing `https://`, `youtu.be`, `shorts`, and instant `oEmbed` lookup).
-            - Fixed song downloads by bundling **Deno JS runtime**, **yt-dlp-ejs**, and **mutagen** + automatic fallback strategies (`android_vr`, no-crop fallback).
-            - Clear error feedback right inside Search when a link cannot be resolved.
+            ### Fixed in v1.0.2
+            - **Fixed Download button crash (`FormatDialog`, `PlaylistDialog`, and `SettingsView`):** PySide6 converts `(str, Enum)` values stored in `QComboBox` into plain `str`, which previously threw `AttributeError: 'str' object has no attribute 'description'` silently when clicking Download.
+            - Added a global error dialog hook so unexpected errors are never hidden silently on Windows.
+            - Added headless PySide6 UI smoke tests covering all dialogs and dropdowns in CI.
           files: ChomriengDL-Windows-x64.zip
           draft: false
           prerelease: false

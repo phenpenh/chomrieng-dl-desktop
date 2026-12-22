@@ -221,13 +221,13 @@ class SettingsView(QWidget):
     def _emit_change(self) -> None:
         if self._building:
             return
-        self._settings.default_format = self.fmt_combo.currentData()
-        self._settings.default_quality = self.qual_combo.currentData()
+        self._settings.default_format = AudioFormat(self.fmt_combo.currentData())
+        self._settings.default_quality = AudioQuality(self.qual_combo.currentData())
         self._settings.embed_thumbnail = self.cb_thumb.isChecked()
         self._settings.crop_thumbnail_square = self.cb_crop.isChecked()
         self._settings.embed_metadata = self.cb_meta.isChecked()
-        self._settings.language = self.lang_combo.currentData()
-        self._settings.theme_mode = self.theme_combo.currentData()
+        self._settings.language = AppLanguage(self.lang_combo.currentData())
+        self._settings.theme_mode = ThemeMode(self.theme_combo.currentData())
         self.qual_combo.setEnabled(self._settings.default_format.supports_bitrate)
         self.cb_crop.setEnabled(self._settings.embed_thumbnail)
         self.settings_changed.emit(self._settings)
