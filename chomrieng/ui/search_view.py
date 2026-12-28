@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..engine import is_url
-from ..models import SearchFilter, TrackItem, format_duration
+from ..models import SearchFilter, TrackItem, WatchedPlaylist, format_duration
 from ..strings import AppStrings
 from .widgets import ArtworkLabel, ImageCache
 
@@ -26,6 +26,9 @@ class SearchView(QWidget):
     track_clicked = Signal(object)
     clipboard_empty = Signal()
     history_cleared = Signal()
+    batch_import_clicked = Signal()
+    sync_playlist_clicked = Signal(object)
+    remove_watched_clicked = Signal(str)
 
     def __init__(self, image_cache: ImageCache, strings: AppStrings) -> None:
         super().__init__()
@@ -34,6 +37,7 @@ class SearchView(QWidget):
         self._filter = SearchFilter.SONGS
         self._results: list[TrackItem] = []
         self._history: list[str] = []
+        self._watched: list[WatchedPlaylist] = []
         self._existing_ids: set[str] = set()
         self._loading = False
         self._has_searched = False
@@ -63,6 +67,11 @@ class SearchView(QWidget):
         self.paste_btn.setObjectName("SecondaryBtn")
         self.paste_btn.clicked.connect(self._on_paste)
         bar.addWidget(self.paste_btn)
+
+        self.batch_btn = QPushButton()
+        self.batch_btn.setObjectName("SecondaryBtn")
+        self.batch_btn.clicked.connect(self.batch_import_clicked.emit)
+        bar.addWidget(self.batch_btn)
 
         self.clear_btn = QPushButton()
         self.clear_btn.setObjectName("SecondaryBtn")
@@ -122,6 +131,7 @@ class SearchView(QWidget):
         self.page_title.setText(strings.tab_search)
         self.search_input.setPlaceholderText(strings.search_placeholder)
         self.paste_btn.setText(strings.paste_link)
+        self.batch_btn.setText(strings.import_batch)
         self.clear_btn.setText(strings.clear)
         self.search_btn.setText(strings.search_button)
         self.songs_chip.setText(strings.filter_songs)
@@ -130,6 +140,11 @@ class SearchView(QWidget):
 
     def set_history(self, history: list[str]) -> None:
         self._history = list(history)
+        if not self._has_searched and not self._results:
+            self._render_results()
+
+    def set_watched_playlists(self, items: list[WatchedPlaylist]) -> None:
+        self._watched = list(items)
         if not self._has_searched and not self._results:
             self._render_results()
 
@@ -251,6 +266,32 @@ class SearchView(QWidget):
             self.list_layout.addWidget(msg)
             self.list_layout.addStretch(1)
             return
+
+        if self._watched:
+            watch_card = QFrame()
+            watch_card.setObjectName("Card")
+            wl_box = QVBoxLayout(watch_card)
+            wl_box.setContentsMargins(16, 12, 16, 12)
+            wl_box.setSpacing(8)
+            wt_hdr = QLabel(s.watched_playlists_title)
+            wt_hdr.setObjectName("SectionTitle")
+            wl_box.addWidget(wt_hdr)
+            for wp in self._watched:
+                row = QHBoxLayout()
+                lbl = QLabel(f"📋  {wp.title}")
+                lbl.setStyleSheet("font-weight: 600;")
+                row.addWidget(lbl, 1)
+                sync_btn = QPushButton(s.sync_playlist)
+                sync_btn.setObjectName("PrimaryBtn")
+                sync_btn.clicked.connect(lambda _=False, p=wp: self.sync_playlist_clicked.emit(p))
+                rm_btn = QPushButton("✕")
+                rm_btn.setObjectName("SecondaryBtn")
+                rm_btn.setFixedWidth(32)
+                rm_btn.clicked.connect(lambda _=False, pid=wp.id: self.remove_watched_clicked.emit(pid))
+                row.addWidget(sync_btn)
+                row.addWidget(rm_btn)
+                wl_box.addLayout(row)
+            self.list_layout.addWidget(watch_card)
 
         if self._history:
             hist_card = QFrame()

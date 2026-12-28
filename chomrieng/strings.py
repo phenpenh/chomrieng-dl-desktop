@@ -119,6 +119,42 @@ class AppStrings:
     download_selected: str
     tray_show: str
     tray_quit: str
+    # v1.2.0 strings
+    normalize_audio: str
+    filename_template_label: str
+    export_m3u8: str
+    export_m3u8_btn: str
+    m3u8_exported: str
+    trim_title: str
+    trim_start_label: str
+    trim_end_label: str
+    trim_btn: str
+    trim_done: str
+    speed_limit_label: str
+    proxy_label: str
+    custom_args_label: str
+    settings_advanced: str
+    import_batch: str
+    batch_imported: str
+    watched_playlists_title: str
+    watch_playlist: str
+    sync_playlist: str
+    playlist_watched_toast: str
+    retry_all_failed: str
+    copy_log: str
+    log_copied: str
+    wifi_share_btn: str
+    wifi_share_title: str
+    wifi_share_desc: str
+    wifi_start: str
+    wifi_stop: str
+    copy_url: str
+    url_copied: str
+    bulk_edit_btn: str
+    bulk_edit_title: str
+    bulk_edit_done: str
+    karaoke_hint: str
+    installer_ready: str
 
 
 KHMER = AppStrings(
@@ -219,8 +255,8 @@ KHMER = AppStrings(
     ffmpeg_missing="រកមិនឃើញ FFmpeg",
     deno_ready="Deno JS រួចរាល់",
     deno_missing="មិនមាន Deno",
-    version_label="ជំនាន់ 1.1.0 Desktop",
-    about_desc="បង្កើតឡើងដោយ Python, PySide6 (Qt 6), yt-dlp, Deno, mutagen និង FFmpeg — គាំទ្រ MP3, M4A, FLAC, OPUS, Lyrics .lrc, Cookies និង Auto Theme។",
+    version_label="ជំនាន់ 1.2.0 Desktop",
+    about_desc="បង្កើតឡើងដោយ Python, PySide6 (Qt 6), yt-dlp, Deno, mutagen, qrcode និង FFmpeg — MP3, M4A, FLAC, OPUS, Karaoke .lrc, Normalization, Trim, Wi-Fi QR Share & Auto Theme។",
     lossless_note="FLAC រក្សាគុណភាពដើមដោយស្វ័យប្រវត្តិ (មិនកំណត់ Bitrate ទេ)",
     playlist_title="បទចម្រៀងក្នុង Playlist",
     loading_playlist="កំពុងទាញព័ត៌មាន Playlist...",
@@ -234,6 +270,41 @@ KHMER = AppStrings(
     download_selected="ទាញយក ({count} បទ)",
     tray_show="បើក ចម្រៀង DL",
     tray_quit="ចាកចេញ",
+    normalize_audio="ធ្វើឱ្យកម្រិតសំឡេងស្មើគ្នា (loudnorm)",
+    filename_template_label="ទម្រង់ឈ្មោះឯកសារ",
+    export_m3u8="បង្កើតឯកសារ Playlist (.m3u8) ដោយស្វ័យប្រវត្តិ",
+    export_m3u8_btn="នាំចេញ .m3u8",
+    m3u8_exported="បាននាំចេញ Playlist .m3u8 រួចរាល់",
+    trim_title="កាត់សំឡេង / Ringtone",
+    trim_start_label="ចាប់ផ្តើម (ឧ. 0:15)",
+    trim_end_label="បញ្ចប់ (ឧ. 0:45)",
+    trim_btn="កាត់",
+    trim_done="បានកាត់សំឡេងរួចរាល់៖ {name}",
+    speed_limit_label="កំណត់ល្បឿនទាញយក (ឧ. 2M, 500K)",
+    proxy_label="Proxy URL (ឧ. socks5://127.0.0.1:1080)",
+    custom_args_label="Custom yt-dlp flags",
+    settings_advanced="កម្រិតខ្ពស់ (ល្បឿន / Proxy / Template)",
+    import_batch="នាំចូល .txt",
+    batch_imported="បាននាំចូល {count} Link ពីឯកសារ",
+    watched_playlists_title="Playlist ដែលតាមដាន (Watch / Sync)",
+    watch_playlist="តាមដាន Playlist នេះ (Save to Watch)",
+    sync_playlist="Sync បទថ្មី",
+    playlist_watched_toast='បានរក្សាទុក "{title}" ក្នុងបញ្ជីតាមដាន',
+    retry_all_failed="ព្យាយាមម្តងទៀតទាំងអស់",
+    copy_log="Copy Log",
+    log_copied="បានចម្លង Error Log រួចរាល់",
+    wifi_share_btn="Wi-Fi QR Share",
+    wifi_share_title="ផ្ញើបទចម្រៀងទៅទូរស័ព្ទ (Wi-Fi QR Share)",
+    wifi_share_desc="ភ្ជាប់ទូរស័ព្ទ និងកុំព្យូទ័រលើ Wi-Fi តែមួយ ហើយស្កេន QR Code ដើម្បីទាញយកបទចម្រៀង។",
+    wifi_start="បើក Server",
+    wifi_stop="បិទ Server",
+    copy_url="Copy Link",
+    url_copied="បានចម្លង Link Wi-Fi Share",
+    bulk_edit_btn="កែ Metadata រួម",
+    bulk_edit_title="កែប្រែ Artist / Album សម្រាប់បទទាំងអស់ដែលបានបង្ហាញ",
+    bulk_edit_done="បានកែ Metadata ចំនួន {count} បទ",
+    karaoke_hint="ចុចលើបន្ទាត់ទំនុកច្រៀងណាមួយ ដើម្បីលោតទៅនាទីនោះ",
+    installer_ready="ទាញយក Setup.exe v{ver} រួចរាល់! តើអ្នកចង់ដំឡើងឥឡូវនេះទេ?",
 )
 
 ENGLISH = AppStrings(
@@ -256,8 +327,8 @@ ENGLISH = AppStrings(
     clear_history="Clear History",
     quick_tips_title="Quick Tips",
     quick_tip_1="Instant search (~0.3s) + live suggestions + paste link (~0.02s)",
-    quick_tip_2="Drag & drop YouTube Music links right onto the window",
-    quick_tip_3="1–5 parallel downloads, square 1:1 art, metadata & .lrc lyrics",
+    quick_tip_2="Drag & drop links, import .txt batch lists, or sync watched playlists",
+    quick_tip_3="1–5 parallel downloads, loudnorm, trim/ringtone, karaoke .lrc & Wi-Fi QR Share",
     no_results="No results found. Try a different keyword.",
     download="Download",
     download_all="Download All",
@@ -334,8 +405,8 @@ ENGLISH = AppStrings(
     ffmpeg_missing="FFmpeg not found",
     deno_ready="Deno JS ready",
     deno_missing="Deno missing",
-    version_label="Version 1.1.0 Desktop",
-    about_desc="Built with Python, PySide6 (Qt 6), yt-dlp, Deno, mutagen, and FFmpeg — MP3, M4A, FLAC, OPUS, .lrc lyrics, cookies & auto theme.",
+    version_label="Version 1.2.0 Desktop",
+    about_desc="Built with Python, PySide6 (Qt 6), yt-dlp, Deno, mutagen, qrcode, and FFmpeg — MP3, M4A, FLAC, OPUS, karaoke .lrc, loudnorm, trim & Wi-Fi QR Share.",
     lossless_note="FLAC keeps original lossless quality automatically (bitrate ignored)",
     playlist_title="Playlist Tracks",
     loading_playlist="Loading playlist tracks...",
@@ -349,6 +420,41 @@ ENGLISH = AppStrings(
     download_selected="Download ({count})",
     tray_show="Open Chomrieng DL",
     tray_quit="Quit",
+    normalize_audio="Normalize loudness (FFmpeg loudnorm)",
+    filename_template_label="Filename template",
+    export_m3u8="Auto-export playlist (.m3u8)",
+    export_m3u8_btn="Export .m3u8",
+    m3u8_exported="Exported .m3u8 playlist successfully",
+    trim_title="Trim / Ringtone Cut",
+    trim_start_label="Start (e.g. 0:15)",
+    trim_end_label="End (e.g. 0:45)",
+    trim_btn="Trim",
+    trim_done="Trimmed audio saved: {name}",
+    speed_limit_label="Speed limit (e.g. 2M, 500K)",
+    proxy_label="Proxy URL (e.g. socks5://127.0.0.1:1080)",
+    custom_args_label="Custom yt-dlp flags",
+    settings_advanced="Advanced (Speed / Proxy / Template)",
+    import_batch="Import .txt",
+    batch_imported="Imported {count} link(s) from file",
+    watched_playlists_title="Watched Playlists (Sync)",
+    watch_playlist="Save to Watch List (Auto-Sync)",
+    sync_playlist="Sync New",
+    playlist_watched_toast='Saved "{title}" to Watch List',
+    retry_all_failed="Retry All Failed",
+    copy_log="Copy Log",
+    log_copied="Error log copied to clipboard",
+    wifi_share_btn="Wi-Fi QR Share",
+    wifi_share_title="Transfer Music to Phone (Wi-Fi QR Share)",
+    wifi_share_desc="Connect phone and PC to the same Wi-Fi, then scan the QR code to download songs.",
+    wifi_start="Start Server",
+    wifi_stop="Stop Server",
+    copy_url="Copy URL",
+    url_copied="Wi-Fi Share URL copied",
+    bulk_edit_btn="Bulk Edit Tags",
+    bulk_edit_title="Edit Artist / Album for all shown tracks",
+    bulk_edit_done="Updated tags for {count} track(s)",
+    karaoke_hint="Click any synced lyric line to seek playback",
+    installer_ready="Setup.exe v{ver} downloaded! Launch installer now?",
 )
 
 

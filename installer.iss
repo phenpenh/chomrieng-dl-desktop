@@ -1,13 +1,13 @@
 ; Inno Setup script for Chomrieng DL Desktop (Windows 10/11 x64)
 [Setup]
 AppName=Chomrieng DL
-AppVersion=1.1.0
+AppVersion=1.2.0
 AppPublisher=Chomrieng
 AppPublisherURL=https://github.com/phenpenh/chomrieng-dl-desktop
 DefaultDirName={autopf}\ChomriengDL
 DefaultGroupName=Chomrieng DL
 OutputDir=installer_out
-OutputBaseFilename=ChomriengDL-Setup-v1.1.0
+OutputBaseFilename=ChomriengDL-Setup-v1.2.0
 SetupIconFile=assets\icon.ico
 UninstallDisplayIcon={app}\ChomriengDL.exe
 Compression=lzma2

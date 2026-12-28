@@ -21,7 +21,9 @@ from .widgets import ArtworkLabel, ImageCache
 class QueueView(QWidget):
     cancel_clicked = Signal(str)
     retry_clicked = Signal(str)
+    retry_all_clicked = Signal()
     remove_clicked = Signal(str)
+    copy_log_clicked = Signal(str)
     clear_completed_clicked = Signal()
     concurrency_changed = Signal(int)
 
@@ -59,6 +61,12 @@ class QueueView(QWidget):
         header.addWidget(self.conc_combo)
         header.addSpacing(8)
 
+        self.retry_all_btn = QPushButton()
+        self.retry_all_btn.setObjectName("PrimaryBtn")
+        self.retry_all_btn.clicked.connect(self.retry_all_clicked.emit)
+        self.retry_all_btn.setVisible(False)
+        header.addWidget(self.retry_all_btn)
+
         self.clear_btn = QPushButton()
         self.clear_btn.setObjectName("SecondaryBtn")
         self.clear_btn.clicked.connect(self.clear_completed_clicked.emit)
@@ -85,6 +93,7 @@ class QueueView(QWidget):
         self.conc_lbl.setText(strings.concurrent_downloads_label)
         for idx, n in enumerate(range(1, 6)):
             self.conc_combo.setItemText(idx, strings.concurrent_downloads_unit.format(n=n))
+        self.retry_all_btn.setText(strings.retry_all_failed)
         self.clear_btn.setText(strings.clear_completed)
         self._building = False
         self._update_active_badge()
@@ -122,7 +131,9 @@ class QueueView(QWidget):
         has_done = any(
             t.status in (DownloadStatus.COMPLETED, DownloadStatus.CANCELLED) for t in self._tasks
         )
+        has_failed = any(t.status == DownloadStatus.FAILED for t in self._tasks)
         self.clear_btn.setVisible(has_done)
+        self.retry_all_btn.setVisible(has_failed)
         self._update_active_badge()
         self._render()
 
@@ -246,9 +257,17 @@ class QueueView(QWidget):
         outer.addLayout(footer)
 
         if task.error_message:
+            err_row = QHBoxLayout()
             err = QLabel(task.error_message)
             err.setStyleSheet("color: #FF5E6C; font-size: 12px;")
             err.setWordWrap(True)
-            outer.addWidget(err)
+            err_row.addWidget(err, 1)
+            copy_btn = QPushButton(s.copy_log)
+            copy_btn.setObjectName("SecondaryBtn")
+            copy_btn.clicked.connect(
+                lambda _=False, msg=f"{task.track.title} ({task.track.url}): {task.error_message}": self.copy_log_clicked.emit(msg)
+            )
+            err_row.addWidget(copy_btn)
+            outer.addLayout(err_row)
 
         return card

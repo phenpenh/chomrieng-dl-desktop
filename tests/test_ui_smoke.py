@@ -111,3 +111,43 @@ def test_settings_and_player_controls(qt_app):
     win._cycle_repeat()
     assert win._repeat_mode == RepeatMode.ONE
     win.close()
+
+
+def test_v120_dialogs_smoke(qt_app):
+    from chomrieng.ui.widgets import BulkMetadataDialog, LyricsDialog, TrimDialog, WifiShareDialog
+
+    win = MainWindow()
+    s = get_strings(AppLanguage.KHMER)
+
+    lrc_dlg = LyricsDialog(win, "Test", "[00:01.00] Line 1\n[00:04.00] Line 2", s)
+    assert lrc_dlg.list_widget is not None
+    assert lrc_dlg.list_widget.count() == 2
+    lrc_dlg.set_position(4500)
+    lrc_dlg.close()
+
+    trim_dlg = TrimDialog(win, "Test", s)
+    trim_dlg.start_edit.setText("0:15")
+    trim_dlg.end_edit.setText("0:45")
+    assert trim_dlg.values() == ("0:15", "0:45")
+    trim_dlg.close()
+
+    bulk_dlg = BulkMetadataDialog(win, 5, s)
+    bulk_dlg.artist_edit.setText("New Artist")
+    bulk_dlg.album_edit.setText("New Album")
+    assert bulk_dlg.values() == ("New Artist", "New Album")
+    bulk_dlg.close()
+
+    wifi_dlg = WifiShareDialog(win, win.wifi_server, s)
+    assert win.wifi_server.is_running
+    wifi_dlg.close()
+    win.wifi_server.stop()
+
+    track = TrackItem(id="t1", title="Song", artist="Artist", url="https://youtu.be/t1")
+    fmt_dlg = FormatDialog(win, track, win.settings, s, win.image_cache)
+    fmt_dlg.cb_norm.setChecked(True)
+    fmt_dlg.trim_start_edit.setText("0:10")
+    fmt_dlg.trim_end_edit.setText("0:40")
+    assert fmt_dlg.selected_extra() == (True, "0:10", "0:40")
+    fmt_dlg.close()
+
+    win.close()

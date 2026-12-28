@@ -17,6 +17,7 @@ hiddenimports = [
     "mutagen.mp4",
     "mutagen.flac",
     "mutagen.oggopus",
+    "qrcode",
 ]
 
 for pkg in ("yt_dlp_ejs",):

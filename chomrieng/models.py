@@ -117,6 +117,28 @@ class PlaylistInfo:
 
 
 @dataclass
+class WatchedPlaylist:
+    id: str
+    title: str
+    url: str
+    last_synced: float = 0.0
+    known_count: int = 0
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> WatchedPlaylist:
+        return cls(
+            id=str(data.get("id") or data.get("url") or str(uuid.uuid4())),
+            title=str(data.get("title") or "Playlist"),
+            url=str(data.get("url") or ""),
+            last_synced=float(data.get("last_synced", 0.0) or 0.0),
+            known_count=int(data.get("known_count", 0) or 0),
+        )
+
+
+@dataclass
 class DownloadTask:
     track: TrackItem
     format: AudioFormat = AudioFormat.MP3
@@ -125,6 +147,8 @@ class DownloadTask:
     crop_thumbnail_square: bool = True
     embed_metadata: bool = True
     fetch_lyrics: bool = False
+    normalize_audio: bool = False
+    filename_template: str = "{artist} - {title}"
     playlist_title: str = ""
     playlist_index: int = 0
     playlist_subfolder: bool = True
@@ -132,6 +156,11 @@ class DownloadTask:
     output_dir: str = ""
     cookies_file: str = ""
     cookies_browser: str = ""
+    speed_limit: str = ""
+    proxy_url: str = ""
+    custom_ytdlp_args: str = ""
+    trim_start: str = ""
+    trim_end: str = ""
     task_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     status: DownloadStatus = DownloadStatus.QUEUED
     progress: float = 0.0
@@ -204,18 +233,25 @@ class AppSettings:
     crop_thumbnail_square: bool = True
     embed_metadata: bool = True
     fetch_lyrics: bool = False
+    normalize_audio: bool = False
+    filename_template: str = "{artist} - {title}"
     playlist_subfolder: bool = True
     number_playlist_tracks: bool = True
     skip_duplicates: bool = True
+    export_m3u8: bool = True
     clipboard_watch: bool = False
     close_to_tray: bool = True
     cookies_file: str = ""
     cookies_browser: str = ""
+    speed_limit: str = ""
+    proxy_url: str = ""
+    custom_ytdlp_args: str = ""
     language: AppLanguage = AppLanguage.KHMER
     theme_mode: ThemeMode = ThemeMode.SYSTEM
     output_dir: str = field(default_factory=default_music_dir)
     max_concurrent_downloads: int = 3
     search_history: list[str] = field(default_factory=list)
+    watched_playlists: list[WatchedPlaylist] = field(default_factory=list)
     last_engine_update: str = ""
 
     def to_dict(self) -> dict:
@@ -226,18 +262,25 @@ class AppSettings:
             "crop_thumbnail_square": self.crop_thumbnail_square,
             "embed_metadata": self.embed_metadata,
             "fetch_lyrics": self.fetch_lyrics,
+            "normalize_audio": self.normalize_audio,
+            "filename_template": self.filename_template,
             "playlist_subfolder": self.playlist_subfolder,
             "number_playlist_tracks": self.number_playlist_tracks,
             "skip_duplicates": self.skip_duplicates,
+            "export_m3u8": self.export_m3u8,
             "clipboard_watch": self.clipboard_watch,
             "close_to_tray": self.close_to_tray,
             "cookies_file": self.cookies_file,
             "cookies_browser": self.cookies_browser,
+            "speed_limit": self.speed_limit,
+            "proxy_url": self.proxy_url,
+            "custom_ytdlp_args": self.custom_ytdlp_args,
             "language": self.language.value,
             "theme_mode": self.theme_mode.value,
             "output_dir": self.output_dir,
             "max_concurrent_downloads": clamp_concurrency(self.max_concurrent_downloads),
             "search_history": list(self.search_history[:15]),
+            "watched_playlists": [p.to_dict() for p in self.watched_playlists],
             "last_engine_update": self.last_engine_update,
         }
 
@@ -252,6 +295,13 @@ class AppSettings:
         raw_hist = data.get("search_history")
         history = [str(x).strip() for x in raw_hist if str(x).strip()][:15] if isinstance(raw_hist, list) else []
 
+        raw_watch = data.get("watched_playlists")
+        watched = (
+            [WatchedPlaylist.from_dict(x) for x in raw_watch if isinstance(x, dict) and x.get("url")]
+            if isinstance(raw_watch, list)
+            else []
+        )
+
         return cls(
             default_format=safe_enum(AudioFormat, data.get("default_format"), AudioFormat.MP3),
             default_quality=safe_enum(AudioQuality, data.get("default_quality"), AudioQuality.KBPS_320),
@@ -259,24 +309,35 @@ class AppSettings:
             crop_thumbnail_square=bool(data.get("crop_thumbnail_square", True)),
             embed_metadata=bool(data.get("embed_metadata", True)),
             fetch_lyrics=bool(data.get("fetch_lyrics", False)),
+            normalize_audio=bool(data.get("normalize_audio", False)),
+            filename_template=str(data.get("filename_template") or "{artist} - {title}"),
             playlist_subfolder=bool(data.get("playlist_subfolder", True)),
             number_playlist_tracks=bool(data.get("number_playlist_tracks", True)),
             skip_duplicates=bool(data.get("skip_duplicates", True)),
+            export_m3u8=bool(data.get("export_m3u8", True)),
             clipboard_watch=bool(data.get("clipboard_watch", False)),
             close_to_tray=bool(data.get("close_to_tray", True)),
             cookies_file=str(data.get("cookies_file", "")),
             cookies_browser=str(data.get("cookies_browser", "")),
+            speed_limit=str(data.get("speed_limit", "")),
+            proxy_url=str(data.get("proxy_url", "")),
+            custom_ytdlp_args=str(data.get("custom_ytdlp_args", "")),
             language=safe_enum(AppLanguage, data.get("language"), AppLanguage.KHMER),
             theme_mode=safe_enum(ThemeMode, data.get("theme_mode"), ThemeMode.SYSTEM),
             output_dir=str(data.get("output_dir") or default_music_dir()),
             max_concurrent_downloads=clamp_concurrency(data.get("max_concurrent_downloads", 3)),
             search_history=history,
+            watched_playlists=watched,
             last_engine_update=str(data.get("last_engine_update", "")),
         )
 
 
 _ILLEGAL_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 _MULTISPACE = re.compile(r"\s+")
+_FUZZY_NOISE_RE = re.compile(
+    r"\s*[\(\[](?:official\s*(?:music\s*)?(?:video|audio|mv|lyric|lyrics)|lyrics?|mv|hd|4k|audio|visualizer|color\s*coded)[^\)\]]*[\)\]]",
+    re.IGNORECASE,
+)
 
 
 def format_duration(seconds: int | float) -> str:
@@ -308,3 +369,108 @@ def sanitize_filename(raw: str) -> str:
     cleaned = _MULTISPACE.sub(" ", cleaned).strip(" .")
     cleaned = cleaned[:120].strip(" .")
     return cleaned or f"track_{int(time.time())}"
+
+
+def parse_time_seconds(text: str) -> int | None:
+    """Parse '90', '1:30', or '1:02:03' into seconds, or None if blank/invalid."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    parts = raw.split(":")
+    try:
+        if len(parts) == 1:
+            val = int(float(parts[0]))
+            return val if val >= 0 else None
+        if len(parts) == 2:
+            mins, secs = int(parts[0]), int(float(parts[1]))
+            return mins * 60 + secs if mins >= 0 and secs >= 0 else None
+        if len(parts) == 3:
+            hrs, mins, secs = int(parts[0]), int(parts[1]), int(float(parts[2]))
+            return hrs * 3600 + mins * 60 + secs if hrs >= 0 and mins >= 0 and secs >= 0 else None
+    except ValueError:
+        return None
+    return None
+
+
+def parse_speed_limit_bytes(text: str) -> int | None:
+    """Parse speed strings like '2M', '500K', '1.5MB/s' into bytes/sec."""
+    raw = (text or "").strip().upper().replace("/S", "").replace("B", "").strip()
+    if not raw:
+        return None
+    mult = 1
+    if raw.endswith("K"):
+        mult = 1024
+        raw = raw[:-1].strip()
+    elif raw.endswith("M"):
+        mult = 1024 * 1024
+        raw = raw[:-1].strip()
+    elif raw.endswith("G"):
+        mult = 1024 * 1024 * 1024
+        raw = raw[:-1].strip()
+    try:
+        val = float(raw)
+        return int(val * mult) if val > 0 else None
+    except ValueError:
+        return None
+
+
+def render_filename_template(
+    template: str,
+    title: str,
+    artist: str = "",
+    album: str = "",
+    index: int = 0,
+) -> str:
+    """Safely render user filename templates like '{artist} - {title}' or '{index} - {title}'."""
+    tmpl = (template or "{artist} - {title}").strip()
+    clean_title = (title or "track").strip()
+    clean_artist = (artist or "").strip()
+    clean_album = (album or "").strip()
+    idx_str = f"{index:02d}" if index > 0 else ""
+
+    # Avoid duplicating artist if template starts with {artist} - {title} and artist is already in title
+    if "{artist}" in tmpl and clean_artist and clean_artist.lower() in clean_title.lower():
+        if tmpl.replace(" ", "") == "{artist}-{title}":
+            return sanitize_filename(clean_title)
+
+    out = tmpl.replace("{title}", clean_title)
+    out = out.replace("{artist}", clean_artist or "Unknown")
+    out = out.replace("{album}", clean_album or "Unknown")
+    out = out.replace("{index}", idx_str)
+    out = re.sub(r"^\s*[-_]+\s*", "", out)
+    out = re.sub(r"\s*[-_]+\s*$", "", out)
+    return sanitize_filename(out)
+
+
+def _norm_key(text: str) -> str:
+    t = _FUZZY_NOISE_RE.sub("", text or "")
+    t = re.sub(r"\s*-\s*topic$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"[^\w\u1780-\u17FF]+", " ", t.lower()).strip()
+    return t
+
+
+def is_fuzzy_duplicate(
+    title: str,
+    artist: str,
+    duration_sec: int,
+    existing: list[DownloadedTrack],
+    source_id: str = "",
+) -> bool:
+    """Detect duplicates by exact source_id OR normalized (title, artist, ~duration)."""
+    for tr in existing:
+        if source_id and tr.source_id and tr.source_id == source_id:
+            return True
+    nt = _norm_key(title)
+    na = _norm_key(artist)
+    if not nt:
+        return False
+    for tr in existing:
+        et = _norm_key(tr.title)
+        ea = _norm_key(tr.artist)
+        if et != nt:
+            continue
+        artist_ok = (not na) or (not ea) or (na in ea) or (ea in na)
+        dur_ok = (duration_sec <= 0) or (tr.duration_sec <= 0) or abs(duration_sec - tr.duration_sec) <= 5
+        if artist_ok and dur_ok:
+            return True
+    return False

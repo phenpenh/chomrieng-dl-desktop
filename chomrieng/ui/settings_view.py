@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -141,11 +142,54 @@ class SettingsView(QWidget):
         self.cb_lyrics = QCheckBox()
         self.cb_lyrics.setChecked(settings.fetch_lyrics)
         self.cb_lyrics.toggled.connect(self._emit_change)
+        self.cb_norm = QCheckBox()
+        self.cb_norm.setChecked(settings.normalize_audio)
+        self.cb_norm.toggled.connect(self._emit_change)
+        self.cb_m3u8 = QCheckBox()
+        self.cb_m3u8.setChecked(settings.export_m3u8)
+        self.cb_m3u8.toggled.connect(self._emit_change)
         meta_l.addWidget(self.cb_thumb)
         meta_l.addWidget(self.cb_crop)
         meta_l.addWidget(self.cb_meta)
         meta_l.addWidget(self.cb_lyrics)
+        meta_l.addWidget(self.cb_norm)
+        meta_l.addWidget(self.cb_m3u8)
         col.addWidget(meta_card)
+
+        # Advanced card (Template / Speed Limit / Proxy / Custom args)
+        adv_card, adv_l = self._make_card()
+        self.adv_title = QLabel()
+        self.adv_title.setObjectName("SectionTitle")
+        adv_l.addWidget(self.adv_title)
+
+        self.tmpl_lbl = QLabel()
+        self.tmpl_edit = QLineEdit(settings.filename_template)
+        self.tmpl_edit.setPlaceholderText("{artist} - {title}")
+        self.tmpl_edit.editingFinished.connect(self._emit_change)
+        adv_l.addWidget(self.tmpl_lbl)
+        adv_l.addWidget(self.tmpl_edit)
+
+        self.speed_lbl = QLabel()
+        self.speed_edit = QLineEdit(settings.speed_limit)
+        self.speed_edit.setPlaceholderText("2M")
+        self.speed_edit.editingFinished.connect(self._emit_change)
+        adv_l.addWidget(self.speed_lbl)
+        adv_l.addWidget(self.speed_edit)
+
+        self.proxy_lbl = QLabel()
+        self.proxy_edit = QLineEdit(settings.proxy_url)
+        self.proxy_edit.setPlaceholderText("socks5://127.0.0.1:1080")
+        self.proxy_edit.editingFinished.connect(self._emit_change)
+        adv_l.addWidget(self.proxy_lbl)
+        adv_l.addWidget(self.proxy_edit)
+
+        self.args_lbl = QLabel()
+        self.args_edit = QLineEdit(settings.custom_ytdlp_args)
+        self.args_edit.setPlaceholderText("--geo-bypass")
+        self.args_edit.editingFinished.connect(self._emit_change)
+        adv_l.addWidget(self.args_lbl)
+        adv_l.addWidget(self.args_edit)
+        col.addWidget(adv_card)
 
         # Automation & Cookies card
         auto_card, auto_l = self._make_card()
@@ -320,6 +364,14 @@ class SettingsView(QWidget):
         self.cb_crop.setText(strings.crop_square)
         self.cb_meta.setText(strings.embed_metadata)
         self.cb_lyrics.setText(strings.fetch_lyrics)
+        self.cb_norm.setText(strings.normalize_audio)
+        self.cb_m3u8.setText(strings.export_m3u8)
+
+        self.adv_title.setText(strings.settings_advanced)
+        self.tmpl_lbl.setText(strings.filename_template_label)
+        self.speed_lbl.setText(strings.speed_limit_label)
+        self.proxy_lbl.setText(strings.proxy_label)
+        self.args_lbl.setText(strings.custom_args_label)
 
         self.auto_title.setText(strings.settings_automation)
         self.cb_clip.setText(strings.clipboard_watch)
@@ -404,6 +456,12 @@ class SettingsView(QWidget):
         self._settings.crop_thumbnail_square = self.cb_crop.isChecked()
         self._settings.embed_metadata = self.cb_meta.isChecked()
         self._settings.fetch_lyrics = self.cb_lyrics.isChecked()
+        self._settings.normalize_audio = self.cb_norm.isChecked()
+        self._settings.export_m3u8 = self.cb_m3u8.isChecked()
+        self._settings.filename_template = self.tmpl_edit.text().strip() or "{artist} - {title}"
+        self._settings.speed_limit = self.speed_edit.text().strip()
+        self._settings.proxy_url = self.proxy_edit.text().strip()
+        self._settings.custom_ytdlp_args = self.args_edit.text().strip()
         self._settings.clipboard_watch = self.cb_clip.isChecked()
         self._settings.close_to_tray = self.cb_tray.isChecked()
         self._settings.cookies_browser = str(self.cookies_browser_combo.currentData() or "")

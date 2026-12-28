@@ -59,13 +59,15 @@ jobs:
         shell: pwsh
         run: |
           $readme = @"
-          Chomrieng DL Desktop v1.1.0 (Windows x64)
+          Chomrieng DL Desktop v1.2.0 (Windows x64)
           -----------------------------------------
           1. Keep all files inside this folder together.
           2. Double-click ChomriengDL.exe to launch.
           3. If Windows SmartScreen appears, click 'More info' -> 'Run anyway'.
           4. Downloaded songs are saved to Music\Chomrieng by default.
-          5. Supports 1-5 simultaneous downloads, synced .lrc lyrics, cookies, tray mode, and auto Light/Dark theme.
+          5. v1.2.0 adds Synced Karaoke Lyrics, Audio Normalization, Trim/Ringtone Cut,
+             Wi-Fi QR Share to phone, Batch .txt Import, Watch/Sync Playlists, .m3u8 export,
+             Custom Filename Templates, Speed Limit, Proxy, Bulk Metadata Editor & Media Keys!
           "@
           Set-Content -Path "dist\ChomriengDL\HOW_TO_RUN.txt" -Value $readme -Encoding UTF8
           Compress-Archive -Path "dist\ChomriengDL\*" -DestinationPath "ChomriengDL-Windows-x64.zip" -Force
@@ -84,36 +86,36 @@ jobs:
             }
           }
           & $iscc installer.iss
-          Get-Item installer_out\ChomriengDL-Setup-v1.1.0.exe | Select-Object Name, Length
+          Get-Item installer_out\ChomriengDL-Setup-v1.2.0.exe | Select-Object Name, Length
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ChomriengDL-Windows-v1.1.0
+          name: ChomriengDL-Windows-v1.2.0
           path: |
             ChomriengDL-Windows-x64.zip
-            installer_out\ChomriengDL-Setup-v1.1.0.exe
+            installer_out\ChomriengDL-Setup-v1.2.0.exe
           retention-days: 30
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: "Chomrieng DL Desktop v1.1.0 (Windows)"
+          tag_name: v1.2.0
+          name: "Chomrieng DL Desktop v1.2.0 (Windows)"
           body: |
-            ### New in v1.1.0
-            - **Metadata Editor** inside download dialog (edit Title, Artist, Album before saving — written cleanly via `mutagen`).
-            - **Synced Lyrics (`.lrc`)** via LRCLIB + built-in Lyrics viewer.
-            - **Playlist Subfolders & Track Numbering** (`Music\Chomrieng\<Playlist>\01 - Artist - Title.mp3`).
-            - **Duplicate Check** badge in Search & Playlist dialog + Skip Duplicates option.
-            - **Library Search/Filter** + **Full Mini Player** (Volume, Shuffle, Repeat Off/All/One, Lyrics).
-            - **Search History**, **Drag & Drop URLs** (single or multi-link), **Clipboard Watcher**, **System Tray**.
-            - **Cookies Support** (`cookies.txt` or Chrome/Edge/Firefox/Brave) for private/age-restricted/bot-checked songs.
-            - **Backup Export/Import (`.json`)** + **GitHub Update Checker**.
-            - **Windows Installer (`ChomriengDL-Setup-v1.1.0.exe`)** + portable `.zip`!
+            ### New in v1.2.0
+            - **Synced Karaoke Lyrics Viewer** (`.lrc` live line highlight + click any line to seek!).
+            - **Audio Normalization** (`loudnorm` EBU R128) for even loudness across tracks.
+            - **Audio Trim / Ringtone Cutter** (trim Start–End during download OR cut directly from Library!).
+            - **Wi-Fi QR Share** (scan QR code on phone to browse & download tracks over local Wi-Fi!).
+            - **Watch / Auto-Sync Playlists** (save playlists & sync only newly added tracks).
+            - **Batch `.txt`/`.csv` Link Import**, **Retry All Failed**, and **Copy Error Log**.
+            - **Custom Filename Template** (`{artist} - {title}`, `{index} - {title}`, `{album}`).
+            - **Smart Fuzzy Duplicate Detection** + **`.m3u8` Playlist Export**.
+            - **Bulk Metadata Editor**, **Speed Limit**, **Proxy URL**, **One-Click Installer Updater**, and **Media Key Shortcuts**.
           files: |
             ChomriengDL-Windows-x64.zip
-            installer_out\ChomriengDL-Setup-v1.1.0.exe
+            installer_out\ChomriengDL-Setup-v1.2.0.exe
           draft: false
           prerelease: false
         env:

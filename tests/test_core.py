@@ -157,3 +157,113 @@ def test_concurrency_clamping_and_roundtrip(tmp_path: Path):
     assert storage.load_settings().max_concurrent_downloads == 3
     storage.save_settings(AppSettings(max_concurrent_downloads=5))
     assert storage.load_settings().max_concurrent_downloads == 5
+
+
+def test_lrc_karaoke_parser_and_active_index():
+    from chomrieng.lyrics import find_active_lrc_index, parse_lrc_lines
+
+    sample = "[00:01.50] Hello\n[00:05.00] World\n[00:10.25] Khmer Song"
+    lines = parse_lrc_lines(sample)
+    assert len(lines) == 3
+    assert lines[0] == (1500, "Hello")
+    assert lines[1] == (5000, "World")
+    assert lines[2] == (10250, "Khmer Song")
+    assert find_active_lrc_index(lines, 500) == 0
+    assert find_active_lrc_index(lines, 6000) == 1
+    assert find_active_lrc_index(lines, 15000) == 2
+    assert parse_lrc_lines("plain text only") == []
+
+
+def test_filename_template_time_and_speed_parsers():
+    from chomrieng.models import parse_speed_limit_bytes, parse_time_seconds, render_filename_template
+
+    assert render_filename_template("{index} - {title}", "Song", "Art", "Alb", index=2) == "02 - Song"
+    assert render_filename_template("{artist} - {title}", "Art - Song", "Art") == "Art - Song"
+    assert render_filename_template("{album} - {title}", "Song", "Art", "Hits") == "Hits - Song"
+
+    assert parse_time_seconds("45") == 45
+    assert parse_time_seconds("1:30") == 90
+    assert parse_time_seconds("1:02:03") == 3723
+    assert parse_time_seconds("") is None
+
+    assert parse_speed_limit_bytes("500K") == 500 * 1024
+    assert parse_speed_limit_bytes("2M") == 2 * 1024 * 1024
+    assert parse_speed_limit_bytes("") is None
+
+
+def test_fuzzy_duplicate_and_m3u8_export(tmp_path: Path):
+    from chomrieng.engine import write_m3u8_playlist
+    from chomrieng.models import is_fuzzy_duplicate
+
+    existing = [
+        DownloadedTrack(
+            source_id="id_audio",
+            title="LAOR-ល្អ",
+            artist="Neang Davin",
+            format="mp3",
+            quality="320",
+            file_name="song.mp3",
+            file_path=str(tmp_path / "song.mp3"),
+            duration_sec=210,
+        )
+    ]
+    assert is_fuzzy_duplicate("LAOR-ល្អ (Official Music Video)", "Neang Davin - Topic", 212, existing, source_id="id_mv")
+    assert not is_fuzzy_duplicate("Different Song", "Neang Davin", 210, existing, source_id="id_other")
+
+    m3u = write_m3u8_playlist(tmp_path / "mix.m3u8", existing, title="Khmer Mix")
+    content = m3u.read_text(encoding="utf-8")
+    assert "#EXTM3U" in content
+    assert "#PLAYLIST:Khmer Mix" in content
+    assert "Neang Davin - LAOR-ល្អ" in content
+
+
+def test_watched_playlists_and_advanced_settings_roundtrip(tmp_path: Path):
+    from chomrieng.models import WatchedPlaylist
+
+    storage = Storage(base_dir=tmp_path)
+    s = AppSettings(
+        normalize_audio=True,
+        filename_template="{index} - {artist} - {title}",
+        export_m3u8=True,
+        speed_limit="2M",
+        proxy_url="socks5://127.0.0.1:1080",
+        custom_ytdlp_args="--geo-bypass",
+        watched_playlists=[WatchedPlaylist(id="PL1", title="Top KH", url="https://music.youtube.com/playlist?list=PL1", known_count=12)],
+    )
+    storage.save_settings(s)
+    loaded = storage.load_settings()
+    assert loaded.normalize_audio is True
+    assert loaded.filename_template == "{index} - {artist} - {title}"
+    assert loaded.speed_limit == "2M"
+    assert loaded.proxy_url == "socks5://127.0.0.1:1080"
+    assert len(loaded.watched_playlists) == 1
+    assert loaded.watched_playlists[0].title == "Top KH"
+
+
+def test_wifi_share_server_serves_listing(tmp_path: Path):
+    import requests
+    from chomrieng.wifi_share import WifiShareServer
+
+    audio = tmp_path / "demo.mp3"
+    audio.write_bytes(b"fake-mp3-data")
+    tr = DownloadedTrack(
+        source_id="x1",
+        title="Demo KH",
+        artist="Artist",
+        format="mp3",
+        quality="320",
+        file_name="demo.mp3",
+        file_path=str(audio),
+        file_size_bytes=audio.stat().st_size,
+    )
+    srv = WifiShareServer(lambda: [tr])
+    url = srv.start()
+    try:
+        r = requests.get(url, timeout=4)
+        assert r.ok
+        assert "Demo KH" in r.text
+        dl = requests.get(f"{url}/dl/0", timeout=4)
+        assert dl.ok
+        assert dl.content == b"fake-mp3-data"
+    finally:
+        srv.stop()

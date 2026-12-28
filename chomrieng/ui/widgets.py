@@ -5,7 +5,7 @@ from collections import OrderedDict
 
 import requests
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..lyrics import find_active_lrc_index, parse_lrc_lines
 from ..models import (
     AppLanguage,
     AppSettings,
@@ -33,6 +36,7 @@ from ..models import (
     format_duration,
 )
 from ..strings import AppStrings
+from ..wifi_share import WifiShareServer, make_qr_png_bytes
 
 
 class _ImageSignals(QObject):
@@ -162,11 +166,11 @@ class FormatDialog(QDialog):
         self.strings = strings
         self.settings = settings
         self.setWindowTitle(strings.start_download)
-        self.setMinimumWidth(490)
+        self.setMinimumWidth(510)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(11)
+        layout.setSpacing(10)
 
         header = QHBoxLayout()
         art = ArtworkLabel(image_cache, size=62, radius=12)
@@ -242,12 +246,26 @@ class FormatDialog(QDialog):
         self.lossless_note.setObjectName("MutedText")
         layout.addWidget(self.lossless_note)
 
+        # Trim row (optional)
+        trim_row = QHBoxLayout()
+        self.trim_start_edit = QLineEdit()
+        self.trim_start_edit.setPlaceholderText(strings.trim_start_label)
+        self.trim_end_edit = QLineEdit()
+        self.trim_end_edit.setPlaceholderText(strings.trim_end_label)
+        trim_lbl = QLabel(f"✂ {strings.trim_title}:")
+        trim_lbl.setObjectName("MutedText")
+        trim_row.addWidget(trim_lbl)
+        trim_row.addWidget(self.trim_start_edit, 1)
+        trim_row.addWidget(QLabel("–"))
+        trim_row.addWidget(self.trim_end_edit, 1)
+        layout.addLayout(trim_row)
+
         # Options card
         opts_card = QFrame()
         opts_card.setObjectName("Card")
         opts_layout = QVBoxLayout(opts_card)
         opts_layout.setContentsMargins(14, 10, 14, 10)
-        opts_layout.setSpacing(7)
+        opts_layout.setSpacing(6)
         self.cb_thumb = QCheckBox(strings.embed_cover_art)
         self.cb_thumb.setChecked(settings.embed_thumbnail)
         self.cb_crop = QCheckBox(strings.crop_square)
@@ -256,10 +274,13 @@ class FormatDialog(QDialog):
         self.cb_meta.setChecked(settings.embed_metadata)
         self.cb_lyrics = QCheckBox(strings.fetch_lyrics)
         self.cb_lyrics.setChecked(settings.fetch_lyrics)
+        self.cb_norm = QCheckBox(strings.normalize_audio)
+        self.cb_norm.setChecked(settings.normalize_audio)
         opts_layout.addWidget(self.cb_thumb)
         opts_layout.addWidget(self.cb_crop)
         opts_layout.addWidget(self.cb_meta)
         opts_layout.addWidget(self.cb_lyrics)
+        opts_layout.addWidget(self.cb_norm)
         layout.addWidget(opts_card)
 
         self.format_combo.currentIndexChanged.connect(self._sync_ui)
@@ -286,7 +307,9 @@ class FormatDialog(QDialog):
         self.cb_thumb.setEnabled(fmt.supports_thumbnail_embed)
         self.cb_crop.setEnabled(fmt.supports_thumbnail_embed and self.cb_thumb.isChecked())
 
-    def selected_options(self) -> tuple[AudioFormat, AudioQuality, bool, bool, bool, bool, str, str, str]:
+    def selected_options(
+        self,
+    ) -> tuple[AudioFormat, AudioQuality, bool, bool, bool, bool, str, str, str]:
         return (
             AudioFormat(self.format_combo.currentData()),
             AudioQuality(self.quality_combo.currentData()),
@@ -297,6 +320,13 @@ class FormatDialog(QDialog):
             self.title_edit.text().strip() or self.track.title,
             self.artist_edit.text().strip() or self.track.artist,
             self.album_edit.text().strip(),
+        )
+
+    def selected_extra(self) -> tuple[bool, str, str]:
+        return (
+            self.cb_norm.isChecked(),
+            self.trim_start_edit.text().strip(),
+            self.trim_end_edit.text().strip(),
         )
 
 
@@ -315,11 +345,11 @@ class PlaylistDialog(QDialog):
         self.strings = strings
         self._existing_ids = existing_ids or set()
         self.setWindowTitle(strings.playlist_title)
-        self.setMinimumSize(600, 560)
+        self.setMinimumSize(620, 580)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(12)
+        layout.setSpacing(10)
 
         header = QHBoxLayout()
         art = ArtworkLabel(image_cache, size=68, radius=12)
@@ -359,10 +389,17 @@ class PlaylistDialog(QDialog):
         self.quality_combo.setEnabled(settings.default_format.supports_bitrate)
         layout.addLayout(fmt_row)
 
+        opts_row = QHBoxLayout()
         self.cb_skip_dups = QCheckBox(strings.skip_duplicates)
         self.cb_skip_dups.setChecked(settings.skip_duplicates)
         self.cb_skip_dups.toggled.connect(self._apply_skip_dups)
-        layout.addWidget(self.cb_skip_dups)
+        self.cb_watch = QCheckBox(strings.watch_playlist)
+        self.cb_watch.setChecked(False)
+        opts_row.addWidget(self.cb_skip_dups)
+        opts_row.addSpacing(12)
+        opts_row.addWidget(self.cb_watch)
+        opts_row.addStretch(1)
+        layout.addLayout(opts_row)
 
         sel_row = QHBoxLayout()
         sel_row.addWidget(QLabel(strings.playlist_title))
@@ -456,10 +493,17 @@ class PlaylistDialog(QDialog):
 
 
 class LyricsDialog(QDialog):
+    """Synced Karaoke Lyrics Viewer — highlights active LRC line and seeks on click."""
+
+    seek_requested = Signal(int)
+
     def __init__(self, parent: QWidget, title: str, lyrics_text: str, strings: AppStrings) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{strings.view_lyrics} — {title}")
-        self.setMinimumSize(460, 460)
+        self.setMinimumSize(500, 500)
+        self._lrc_lines = parse_lrc_lines(lyrics_text)
+        self._active_idx = -1
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(10)
@@ -467,13 +511,207 @@ class LyricsDialog(QDialog):
         hdr.setStyleSheet("font-size: 15px; font-weight: 700;")
         hdr.setWordWrap(True)
         layout.addWidget(hdr)
-        view = QPlainTextEdit(lyrics_text)
-        view.setReadOnly(True)
-        layout.addWidget(view, 1)
+
+        if self._lrc_lines:
+            hint = QLabel(strings.karaoke_hint)
+            hint.setObjectName("MutedText")
+            layout.addWidget(hint)
+            self.list_widget = QListWidget()
+            for ts_ms, line in self._lrc_lines:
+                stamp = format_duration(ts_ms // 1000) or "0:00"
+                item = QListWidgetItem(f"[{stamp}]  {line}")
+                item.setData(Qt.ItemDataRole.UserRole, ts_ms)
+                self.list_widget.addItem(item)
+            self.list_widget.itemClicked.connect(
+                lambda it: self.seek_requested.emit(int(it.data(Qt.ItemDataRole.UserRole) or 0))
+            )
+            layout.addWidget(self.list_widget, 1)
+        else:
+            self.list_widget = None
+            view = QPlainTextEdit(lyrics_text)
+            view.setReadOnly(True)
+            layout.addWidget(view, 1)
+
         close_btn = QPushButton(strings.cancel)
         close_btn.setObjectName("SecondaryBtn")
         close_btn.clicked.connect(self.accept)
         layout.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
+
+    def set_position(self, position_ms: int) -> None:
+        if not self._lrc_lines or self.list_widget is None:
+            return
+        idx = find_active_lrc_index(self._lrc_lines, position_ms)
+        if idx == self._active_idx or idx < 0:
+            return
+        if 0 <= self._active_idx < self.list_widget.count():
+            prev = self.list_widget.item(self._active_idx)
+            if prev:
+                f = prev.font()
+                f.setBold(False)
+                prev.setFont(f)
+                prev.setForeground(QColor("#9CA3AF"))
+        self._active_idx = idx
+        cur = self.list_widget.item(idx)
+        if cur:
+            f = cur.font()
+            f.setBold(True)
+            cur.setFont(f)
+            cur.setForeground(QColor("#FF4B6E"))
+            self.list_widget.scrollToItem(cur)
+
+
+class TrimDialog(QDialog):
+    def __init__(self, parent: QWidget, title: str, strings: AppStrings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"{strings.trim_title} — {title}")
+        self.setMinimumWidth(380)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(10)
+        hdr = QLabel(title)
+        hdr.setWordWrap(True)
+        hdr.setStyleSheet("font-weight: 700; font-size: 14px;")
+        layout.addWidget(hdr)
+
+        self.start_edit = QLineEdit()
+        self.start_edit.setPlaceholderText(strings.trim_start_label)
+        self.end_edit = QLineEdit()
+        self.end_edit.setPlaceholderText(strings.trim_end_label)
+        layout.addWidget(QLabel(strings.trim_start_label))
+        layout.addWidget(self.start_edit)
+        layout.addWidget(QLabel(strings.trim_end_label))
+        layout.addWidget(self.end_edit)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        c_btn = QPushButton(strings.cancel)
+        c_btn.setObjectName("SecondaryBtn")
+        c_btn.clicked.connect(self.reject)
+        ok_btn = QPushButton(strings.trim_btn)
+        ok_btn.setObjectName("PrimaryBtn")
+        ok_btn.clicked.connect(self.accept)
+        btns.addWidget(c_btn)
+        btns.addWidget(ok_btn)
+        layout.addLayout(btns)
+
+    def values(self) -> tuple[str, str]:
+        return self.start_edit.text().strip(), self.end_edit.text().strip()
+
+
+class BulkMetadataDialog(QDialog):
+    def __init__(self, parent: QWidget, count: int, strings: AppStrings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(strings.bulk_edit_btn)
+        self.setMinimumWidth(420)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(10)
+        hdr = QLabel(f"{strings.bulk_edit_title} ({count})")
+        hdr.setWordWrap(True)
+        hdr.setStyleSheet("font-weight: 700;")
+        layout.addWidget(hdr)
+
+        self.artist_edit = QLineEdit()
+        self.artist_edit.setPlaceholderText(strings.meta_artist_label)
+        self.album_edit = QLineEdit()
+        self.album_edit.setPlaceholderText(strings.meta_album_label)
+        layout.addWidget(QLabel(strings.meta_artist_label))
+        layout.addWidget(self.artist_edit)
+        layout.addWidget(QLabel(strings.meta_album_label))
+        layout.addWidget(self.album_edit)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        c_btn = QPushButton(strings.cancel)
+        c_btn.setObjectName("SecondaryBtn")
+        c_btn.clicked.connect(self.reject)
+        ok_btn = QPushButton(strings.bulk_edit_btn)
+        ok_btn.setObjectName("PrimaryBtn")
+        ok_btn.clicked.connect(self.accept)
+        btns.addWidget(c_btn)
+        btns.addWidget(ok_btn)
+        layout.addLayout(btns)
+
+    def values(self) -> tuple[str, str]:
+        return self.artist_edit.text().strip(), self.album_edit.text().strip()
+
+
+class WifiShareDialog(QDialog):
+    def __init__(self, parent: QWidget, server: WifiShareServer, strings: AppStrings) -> None:
+        super().__init__(parent)
+        self._server = server
+        self._strings = strings
+        self.setWindowTitle(strings.wifi_share_title)
+        self.setMinimumSize(400, 460)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 22, 22, 22)
+        layout.setSpacing(12)
+
+        desc = QLabel(strings.wifi_share_desc)
+        desc.setObjectName("MutedText")
+        desc.setWordWrap(True)
+        desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(desc)
+
+        self.qr_lbl = QLabel()
+        self.qr_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.qr_lbl.setMinimumSize(220, 220)
+        layout.addWidget(self.qr_lbl, 1)
+
+        self.url_lbl = QLabel("—")
+        self.url_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.url_lbl.setStyleSheet("font-size: 15px; font-weight: 700; color: #FF4B6E;")
+        layout.addWidget(self.url_lbl)
+
+        row = QHBoxLayout()
+        self.toggle_btn = QPushButton()
+        self.toggle_btn.setObjectName("PrimaryBtn")
+        self.toggle_btn.clicked.connect(self._toggle)
+        self.copy_btn = QPushButton(strings.copy_url)
+        self.copy_btn.setObjectName("SecondaryBtn")
+        self.copy_btn.clicked.connect(self._copy_url)
+        close_btn = QPushButton(strings.cancel)
+        close_btn.setObjectName("SecondaryBtn")
+        close_btn.clicked.connect(self.accept)
+        row.addWidget(self.toggle_btn)
+        row.addWidget(self.copy_btn)
+        row.addWidget(close_btn)
+        layout.addLayout(row)
+
+        if not self._server.is_running:
+            self._server.start()
+        self._refresh()
+
+    def _toggle(self) -> None:
+        if self._server.is_running:
+            self._server.stop()
+        else:
+            self._server.start()
+        self._refresh()
+
+    def _copy_url(self) -> None:
+        if self._server.url:
+            QGuiApplication.clipboard().setText(self._server.url)
+            self.url_lbl.setText(f"{self._server.url}  ✓")
+
+    def _refresh(self) -> None:
+        if self._server.is_running:
+            self.url_lbl.setText(self._server.url)
+            self.toggle_btn.setText(self._strings.wifi_stop)
+            self.copy_btn.setEnabled(True)
+            qr_bytes = make_qr_png_bytes(self._server.url)
+            if qr_bytes:
+                pix = QPixmap()
+                pix.loadFromData(qr_bytes)
+                self.qr_lbl.setPixmap(pix.scaled(220, 220, Qt.AspectRatioMode.KeepAspectRatio))
+            else:
+                self.qr_lbl.setText(self._server.url)
+        else:
+            self.url_lbl.setText("—")
+            self.qr_lbl.setPixmap(QPixmap())
+            self.qr_lbl.setText("⏹")
+            self.toggle_btn.setText(self._strings.wifi_start)
+            self.copy_btn.setEnabled(False)
 
 
 class MiniPlayerBar(QFrame):

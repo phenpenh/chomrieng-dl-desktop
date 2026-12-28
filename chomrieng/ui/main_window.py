@@ -6,8 +6,17 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QDragEnterEvent, QDropEvent, QGuiApplication, QIcon
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import (
+    QAction,
+    QDesktopServices,
+    QDragEnterEvent,
+    QDropEvent,
+    QGuiApplication,
+    QIcon,
+    QKeySequence,
+    QShortcut,
+)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -28,10 +37,12 @@ from .. import APP_NAME, APP_VERSION
 from ..engine import (
     DownloadCancelled,
     YtDlpEngine,
+    apply_custom_metadata,
     extract_all_urls,
     is_playlist_url,
     is_url,
     normalize_url,
+    write_m3u8_playlist,
 )
 from ..lyrics import fetch_lyrics
 from ..models import (
@@ -46,17 +57,30 @@ from ..models import (
     SearchFilter,
     ThemeMode,
     TrackItem,
+    WatchedPlaylist,
+    is_fuzzy_duplicate,
+    sanitize_filename,
 )
 from ..search_client import YouTubeMusicSearchClient
 from ..storage import Storage
 from ..strings import get_strings
 from ..theme import build_stylesheet, resolve_palette
-from ..updater import check_for_updates
+from ..updater import check_for_updates, download_installer
+from ..wifi_share import WifiShareServer
 from .library_view import LibraryView
 from .queue_view import QueueView
 from .search_view import SearchView
 from .settings_view import SettingsView
-from .widgets import FormatDialog, ImageCache, LyricsDialog, MiniPlayerBar, PlaylistDialog
+from .widgets import (
+    BulkMetadataDialog,
+    FormatDialog,
+    ImageCache,
+    LyricsDialog,
+    MiniPlayerBar,
+    PlaylistDialog,
+    TrimDialog,
+    WifiShareDialog,
+)
 
 
 class _WorkerSignals(QObject):
@@ -67,6 +91,8 @@ class _WorkerSignals(QObject):
     download_done = Signal(str, str, int, str, str)
     lyrics_loaded = Signal(str, str)
     update_checked = Signal(object, str)
+    installer_downloaded = Signal(str, str, str)
+    trim_done = Signal(str, str)
 
 
 class _FuncTask(QRunnable):
@@ -96,6 +122,8 @@ class MainWindow(QMainWindow):
         self._repeat_mode = RepeatMode.OFF
         self._icon_path = icon_path
         self.tray: QSystemTrayIcon | None = None
+        self._active_lyrics_dlg: LyricsDialog | None = None
+        self.wifi_server = WifiShareServer(lambda: list(self.library))
 
         self.search_client = YouTubeMusicSearchClient()
         self.search_client.warm_up()
@@ -107,8 +135,8 @@ class MainWindow(QMainWindow):
         self.image_cache = ImageCache()
 
         self.setWindowTitle(f"{get_strings(self.settings.language).app_title} — {APP_NAME}")
-        self.resize(1100, 740)
-        self.setMinimumSize(860, 580)
+        self.resize(1140, 760)
+        self.setMinimumSize(900, 600)
         self.setAcceptDrops(True)
         if icon_path and icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
@@ -125,10 +153,12 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._setup_tray()
+        self._setup_media_shortcuts()
         self._wire_signals()
         self._apply_theme()
         self._sync_library_views()
         self.search_view.set_history(self.settings.search_history)
+        self.search_view.set_watched_playlists(self.settings.watched_playlists)
         self._switch_tab(0)
 
         app = QGuiApplication.instance()
@@ -141,6 +171,22 @@ class MainWindow(QMainWindow):
                 app.clipboard().dataChanged.connect(self._on_clipboard_changed)
             except Exception:
                 pass
+
+    def _setup_media_shortcuts(self) -> None:
+        bindings = [
+            (Qt.Key.Key_MediaTogglePlayPause, self._toggle_play),
+            (Qt.Key.Key_MediaPlay, lambda: self.player.play()),
+            (Qt.Key.Key_MediaPause, lambda: self.player.pause()),
+            (Qt.Key.Key_MediaNext, self._play_next),
+            (Qt.Key.Key_MediaPrevious, self._play_prev),
+            (Qt.Key.Key_MediaStop, self._stop_player),
+        ]
+        self._shortcuts = []
+        for key, fn in bindings:
+            sc = QShortcut(QKeySequence(key), self)
+            sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            sc.activated.connect(fn)
+            self._shortcuts.append(sc)
 
     def _build_ui(self) -> None:
         strings = get_strings(self.settings.language)
@@ -293,6 +339,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             self.hide()
             return
+        self.wifi_server.stop()
         super().closeEvent(event)
 
     # ---------- Drag & Drop ----------
@@ -308,11 +355,8 @@ class MainWindow(QMainWindow):
             return
         event.acceptProposedAction()
         self._switch_tab(0)
-        if len(urls) == 1:
-            self._resolve_url(urls[0])
-        else:
-            for u in urls:
-                self._resolve_url(u)
+        for u in urls:
+            self._resolve_url(u)
 
     # ---------- Clipboard Watcher ----------
     def _on_clipboard_changed(self) -> None:
@@ -345,19 +389,28 @@ class MainWindow(QMainWindow):
         self.search_view.search_submitted.connect(self._on_search_submitted)
         self.search_view.track_clicked.connect(self._on_track_clicked)
         self.search_view.history_cleared.connect(self._clear_history)
+        self.search_view.batch_import_clicked.connect(self._import_batch_file)
+        self.search_view.sync_playlist_clicked.connect(self._sync_watched_playlist)
+        self.search_view.remove_watched_clicked.connect(self._remove_watched_playlist)
         self.search_view.clipboard_empty.connect(
             lambda: self._show_toast(get_strings(self.settings.language).clipboard_empty)
         )
 
         self.queue_view.cancel_clicked.connect(self._cancel_task)
         self.queue_view.retry_clicked.connect(self._retry_task)
+        self.queue_view.retry_all_clicked.connect(self._retry_all_failed)
         self.queue_view.remove_clicked.connect(self._remove_task)
+        self.queue_view.copy_log_clicked.connect(self._copy_error_log)
         self.queue_view.clear_completed_clicked.connect(self._clear_completed)
         self.queue_view.concurrency_changed.connect(self._on_concurrency_changed)
 
         self.library_view.play_clicked.connect(self._play_track)
         self.library_view.delete_clicked.connect(self._delete_track)
         self.library_view.lyrics_clicked.connect(self._open_lyrics_for_track)
+        self.library_view.trim_clicked.connect(self._trim_library_track)
+        self.library_view.wifi_share_clicked.connect(self._open_wifi_share)
+        self.library_view.export_m3u8_clicked.connect(self._export_m3u8)
+        self.library_view.bulk_edit_clicked.connect(self._bulk_edit_metadata)
 
         self.settings_view.settings_changed.connect(self._on_settings_changed)
         self.settings_view.check_updates_clicked.connect(self._check_updates)
@@ -383,6 +436,8 @@ class MainWindow(QMainWindow):
         self.signals.download_done.connect(self._on_download_done)
         self.signals.lyrics_loaded.connect(self._on_lyrics_loaded)
         self.signals.update_checked.connect(self._on_update_checked)
+        self.signals.installer_downloaded.connect(self._on_installer_downloaded)
+        self.signals.trim_done.connect(self._on_trim_done)
 
     def _existing_source_ids(self) -> set[str]:
         return {t.source_id for t in self.library if t.source_id}
@@ -537,16 +592,85 @@ class MainWindow(QMainWindow):
         if len(info.tracks) == 1 and not is_playlist_url(info.url):
             self._open_track_dialog(info.tracks[0])
         else:
-            dlg = PlaylistDialog(
-                self, info, self.settings, s, self.image_cache, self._existing_source_ids()
-            )
+            existing = set(self._existing_source_ids())
+            for t in info.tracks:
+                if is_fuzzy_duplicate(t.title, t.artist, t.duration_sec, self.library, source_id=t.id):
+                    existing.add(t.id)
+            dlg = PlaylistDialog(self, info, self.settings, s, self.image_cache, existing)
             if dlg.exec():
                 selected_pairs, fmt, qual = dlg.selected()
                 skipped = len(info.tracks) - len(selected_pairs)
+                if dlg.cb_watch.isChecked():
+                    self._save_watched_playlist(info)
                 self._enqueue_playlist(selected_pairs, fmt, qual, info.title)
                 if skipped > 0 and dlg.cb_skip_dups.isChecked():
                     self._show_toast(s.skipped_duplicates_toast.format(count=skipped))
                 self._switch_tab(1)
+
+    def _save_watched_playlist(self, info: PlaylistInfo) -> None:
+        s = get_strings(self.settings.language)
+        entry = WatchedPlaylist(
+            id=info.id,
+            title=info.title,
+            url=info.url,
+            last_synced=time.time(),
+            known_count=len(info.tracks),
+        )
+        updated = [entry] + [w for w in self.settings.watched_playlists if w.id != entry.id and w.url != entry.url]
+        self.settings.watched_playlists = updated[:20]
+        self.storage.save_settings(self.settings)
+        self.search_view.set_watched_playlists(self.settings.watched_playlists)
+        self._show_toast(s.playlist_watched_toast.format(title=info.title))
+
+    def _sync_watched_playlist(self, wp: WatchedPlaylist) -> None:
+        self._resolve_url(wp.url)
+
+    def _remove_watched_playlist(self, pid: str) -> None:
+        self.settings.watched_playlists = [w for w in self.settings.watched_playlists if w.id != pid]
+        self.storage.save_settings(self.settings)
+        self.search_view.set_watched_playlists(self.settings.watched_playlists)
+
+    def _import_batch_file(self) -> None:
+        s = get_strings(self.settings.language)
+        path, _ = QFileDialog.getOpenFileName(
+            self, s.import_batch, "", "Text / CSV (*.txt *.csv);;All files (*.*)"
+        )
+        if not path:
+            return
+        try:
+            content = Path(path).read_text(encoding="utf-8", errors="replace")
+            urls = extract_all_urls(content)
+            if not urls:
+                self._show_toast(s.no_results)
+                return
+            self._show_toast(s.batch_imported.format(count=len(urls)))
+            new_tasks = [
+                DownloadTask(
+                    track=TrackItem(id=f"batch_{i}_{int(time.time())}", title=u, artist="YouTube Music", url=u),
+                    format=self.settings.default_format,
+                    quality=self.settings.default_quality,
+                    embed_thumbnail=self.settings.embed_thumbnail,
+                    crop_thumbnail_square=self.settings.crop_thumbnail_square,
+                    embed_metadata=self.settings.embed_metadata,
+                    fetch_lyrics=self.settings.fetch_lyrics,
+                    normalize_audio=self.settings.normalize_audio,
+                    filename_template=self.settings.filename_template,
+                    output_dir=self.settings.output_dir,
+                    cookies_file=self.settings.cookies_file,
+                    cookies_browser=self.settings.cookies_browser,
+                    speed_limit=self.settings.speed_limit,
+                    proxy_url=self.settings.proxy_url,
+                    custom_ytdlp_args=self.settings.custom_ytdlp_args,
+                )
+                for i, u in enumerate(urls, 1)
+            ]
+            self.tasks = new_tasks + self.tasks
+            self.queue_view.set_tasks(self.tasks)
+            self._refresh_strings()
+            self._ensure_worker()
+            self._switch_tab(1)
+        except Exception as exc:
+            QMessageBox.warning(self, s.error_occurred, str(exc))
 
     def _on_track_clicked(self, track: TrackItem) -> None:
         if track.is_playlist:
@@ -561,6 +685,7 @@ class MainWindow(QMainWindow):
             fmt, qual, embed_thumb, crop_sq, embed_meta, fetch_lrc, title, artist, album = (
                 dlg.selected_options()
             )
+            norm_audio, trim_start, trim_end = dlg.selected_extra()
             edited = TrackItem(
                 id=track.id,
                 title=title,
@@ -579,9 +704,16 @@ class MainWindow(QMainWindow):
                 crop_thumbnail_square=crop_sq,
                 embed_metadata=embed_meta,
                 fetch_lyrics=fetch_lrc,
+                normalize_audio=norm_audio,
+                filename_template=self.settings.filename_template,
                 output_dir=self.settings.output_dir,
                 cookies_file=self.settings.cookies_file,
                 cookies_browser=self.settings.cookies_browser,
+                speed_limit=self.settings.speed_limit,
+                proxy_url=self.settings.proxy_url,
+                custom_ytdlp_args=self.settings.custom_ytdlp_args,
+                trim_start=trim_start,
+                trim_end=trim_end,
             )
             self.tasks.insert(0, task)
             self.queue_view.set_tasks(self.tasks)
@@ -609,6 +741,8 @@ class MainWindow(QMainWindow):
                 crop_thumbnail_square=self.settings.crop_thumbnail_square,
                 embed_metadata=self.settings.embed_metadata,
                 fetch_lyrics=self.settings.fetch_lyrics,
+                normalize_audio=self.settings.normalize_audio,
+                filename_template=self.settings.filename_template,
                 playlist_title=playlist_title,
                 playlist_index=idx,
                 playlist_subfolder=self.settings.playlist_subfolder,
@@ -616,6 +750,9 @@ class MainWindow(QMainWindow):
                 output_dir=self.settings.output_dir,
                 cookies_file=self.settings.cookies_file,
                 cookies_browser=self.settings.cookies_browser,
+                speed_limit=self.settings.speed_limit,
+                proxy_url=self.settings.proxy_url,
+                custom_ytdlp_args=self.settings.custom_ytdlp_args,
             )
             for t, idx in pairs
         ]
@@ -723,6 +860,16 @@ class MainWindow(QMainWindow):
                 self.storage.save_library(self.library)
                 self._sync_library_views()
 
+                # Auto-export .m3u8 for playlist downloads when enabled
+                if task.playlist_title and self.settings.export_m3u8:
+                    pl_tracks = [t for t in self.library if t.album == task.playlist_title]
+                    if pl_tracks:
+                        try:
+                            m3u_path = Path(out_path).parent / f"{sanitize_filename(task.playlist_title)}.m3u8"
+                            write_m3u8_playlist(m3u_path, pl_tracks, title=task.playlist_title)
+                        except Exception:
+                            pass
+
         self.queue_view.set_tasks(self.tasks)
         self._refresh_strings()
         self._ensure_worker()
@@ -747,6 +894,23 @@ class MainWindow(QMainWindow):
             self._refresh_strings()
             self._ensure_worker()
 
+    def _retry_all_failed(self) -> None:
+        changed = False
+        for t in self.tasks:
+            if t.status == DownloadStatus.FAILED:
+                t.status = DownloadStatus.QUEUED
+                t.progress = 0.0
+                t.error_message = ""
+                changed = True
+        if changed:
+            self.queue_view.set_tasks(self.tasks)
+            self._refresh_strings()
+            self._ensure_worker()
+
+    def _copy_error_log(self, msg: str) -> None:
+        QGuiApplication.clipboard().setText(msg)
+        self._show_toast(get_strings(self.settings.language).log_copied)
+
     def _remove_task(self, task_id: str) -> None:
         self._cancel_task(task_id)
         self.tasks = [t for t in self.tasks if t.task_id != task_id]
@@ -761,16 +925,111 @@ class MainWindow(QMainWindow):
         self.queue_view.set_tasks(self.tasks)
         self._refresh_strings()
 
-    # ---------- Lyrics ----------
+    # ---------- Library Tools (Trim / Bulk Edit / M3U8 / Wi-Fi QR Share) ----------
+    def _open_wifi_share(self) -> None:
+        s = get_strings(self.settings.language)
+        WifiShareDialog(self, self.wifi_server, s).exec()
+
+    def _trim_library_track(self, track: DownloadedTrack) -> None:
+        s = get_strings(self.settings.language)
+        dlg = TrimDialog(self, track.title, s)
+        if not dlg.exec():
+            return
+        start_txt, end_txt = dlg.values()
+
+        def job() -> None:
+            try:
+                out_path = self.engine.trim_audio_file(track.file_path, start_txt, end_txt)
+                self.signals.trim_done.emit(out_path, "")
+            except Exception as exc:
+                self.signals.trim_done.emit("", str(exc))
+
+        self.pool.start(_FuncTask(job))
+
+    def _on_trim_done(self, out_path: str, error: str) -> None:
+        s = get_strings(self.settings.language)
+        if error:
+            QMessageBox.warning(self, s.error_occurred, error)
+            return
+        p = Path(out_path)
+        self._show_toast(s.trim_done.format(name=p.name))
+        entry = DownloadedTrack(
+            source_id=f"clip_{int(time.time())}",
+            title=p.stem,
+            artist="Clip",
+            format=p.suffix.lstrip("."),
+            quality="0",
+            file_name=p.name,
+            file_path=str(p),
+            file_size_bytes=p.stat().st_size if p.is_file() else 0,
+        )
+        self.library = [entry] + self.library
+        self.storage.save_library(self.library)
+        self._sync_library_views()
+
+    def _export_m3u8(self, tracks: list) -> None:
+        s = get_strings(self.settings.language)
+        if not tracks:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, s.export_m3u8_btn, "chomrieng-playlist.m3u8", "M3U8 Playlist (*.m3u8)"
+        )
+        if not path:
+            return
+        try:
+            write_m3u8_playlist(path, tracks, title="Chomrieng DL")
+            self._show_toast(s.m3u8_exported)
+        except Exception as exc:
+            QMessageBox.warning(self, s.error_occurred, str(exc))
+
+    def _bulk_edit_metadata(self, tracks: list) -> None:
+        s = get_strings(self.settings.language)
+        if not tracks:
+            return
+        dlg = BulkMetadataDialog(self, len(tracks), s)
+        if not dlg.exec():
+            return
+        artist, album = dlg.values()
+        if not artist and not album:
+            return
+        count = 0
+        for tr in tracks:
+            try:
+                fmt = AudioFormat(tr.format.lower())
+            except Exception:
+                continue
+            if artist:
+                tr.artist = artist
+            if album:
+                tr.album = album
+            if Path(tr.file_path).is_file():
+                apply_custom_metadata(
+                    Path(tr.file_path), fmt, title=tr.title, artist=tr.artist, album=tr.album
+                )
+            count += 1
+        self.storage.save_library(self.library)
+        self._sync_library_views()
+        self._show_toast(s.bulk_edit_done.format(count=count))
+
+    # ---------- Synced Karaoke Lyrics ----------
+    def _show_lyrics_dialog(self, title: str, content: str) -> None:
+        s = get_strings(self.settings.language)
+        dlg = LyricsDialog(self, title, content, s)
+        dlg.seek_requested.connect(lambda ms: self.player.setPosition(ms))
+        dlg.set_position(self.player.position())
+        self._active_lyrics_dlg = dlg
+        dlg.exec()
+        self._active_lyrics_dlg = None
+
     def _open_lyrics_for_track(self, track: DownloadedTrack) -> None:
         if track.lyrics_path and Path(track.lyrics_path).is_file():
             text = Path(track.lyrics_path).read_text(encoding="utf-8", errors="replace")
-            LyricsDialog(self, track.title, text, get_strings(self.settings.language)).exec()
+            self._show_lyrics_dialog(track.title, text)
             return
         sidecar = Path(track.file_path).with_suffix(".lrc")
         if sidecar.is_file():
             text = sidecar.read_text(encoding="utf-8", errors="replace")
-            LyricsDialog(self, track.title, text, get_strings(self.settings.language)).exec()
+            self._show_lyrics_dialog(track.title, text)
             return
 
         def job() -> None:
@@ -784,7 +1043,7 @@ class MainWindow(QMainWindow):
         if not content:
             self._show_toast(s.no_lyrics_found)
             return
-        LyricsDialog(self, title, content, s).exec()
+        self._show_lyrics_dialog(title, content)
 
     # ---------- Backup Export / Import ----------
     def _export_backup(self) -> None:
@@ -820,7 +1079,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, s.error_occurred, str(exc))
 
-    # ---------- Updates ----------
+    # ---------- One-Click Auto-Updater ----------
     def _check_updates(self) -> None:
         s = get_strings(self.settings.language)
         self.settings_view.set_update_status(s.checking_updates, busy=True)
@@ -842,9 +1101,32 @@ class MainWindow(QMainWindow):
         if info.is_newer:
             msg = s.update_available.format(ver=info.latest_version)
             self.settings_view.set_update_status(msg, busy=False)
-            QDesktopServices.openUrl(QUrl(info.release_url))
+            if info.installer_url:
+                def dl_job() -> None:
+                    try:
+                        dest = download_installer(info.installer_url, info.installer_name)
+                        self.signals.installer_downloaded.emit(str(dest), info.latest_version, "")
+                    except Exception as exc:
+                        self.signals.installer_downloaded.emit("", info.latest_version, str(exc))
+                self.pool.start(_FuncTask(dl_job))
+            else:
+                QDesktopServices.openUrl(QUrl(info.release_url))
         else:
             self.settings_view.set_update_status(s.up_to_date.format(ver=info.current_version), busy=False)
+
+    def _on_installer_downloaded(self, path: str, version: str, error: str) -> None:
+        s = get_strings(self.settings.language)
+        if error or not path:
+            QDesktopServices.openUrl(QUrl(f"https://github.com/phenpenh/chomrieng-dl-desktop/releases/tag/v{version}"))
+            return
+        reply = QMessageBox.question(
+            self,
+            APP_NAME,
+            s.installer_ready.format(ver=version),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     # ---------- Built-in Audio Player ----------
     def _toggle_shuffle(self) -> None:
@@ -917,6 +1199,8 @@ class MainWindow(QMainWindow):
 
     def _on_player_pos(self, pos_ms: int) -> None:
         self.mini_player.update_position(pos_ms, max(0, self.player.duration()))
+        if self._active_lyrics_dlg is not None:
+            self._active_lyrics_dlg.set_position(pos_ms)
 
     def _on_player_state(self, state: QMediaPlayer.PlaybackState) -> None:
         playing = state == QMediaPlayer.PlaybackState.PlayingState

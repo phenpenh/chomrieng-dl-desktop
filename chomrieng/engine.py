@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -14,11 +16,15 @@ from typing import Callable
 from .lyrics import save_lrc_for_audio
 from .models import (
     AudioFormat,
+    DownloadedTrack,
     DownloadTask,
     PlaylistInfo,
     SearchFilter,
     TrackItem,
     format_duration,
+    parse_speed_limit_bytes,
+    parse_time_seconds,
+    render_filename_template,
     sanitize_filename,
 )
 
@@ -403,8 +409,15 @@ class YtDlpEngine:
     def build_output_stem(self, task: DownloadTask) -> str:
         artist = (task.track.artist or "").strip()
         title = (task.track.title or "track").strip()
-        raw_name = f"{artist} - {title}" if artist and artist.lower() not in title.lower() else title
-        if task.playlist_title and task.number_playlist_tracks and task.playlist_index > 0:
+        album = (task.track.album or task.playlist_title or "").strip()
+        tmpl = (task.filename_template or "{artist} - {title}").strip()
+        raw_name = render_filename_template(tmpl, title=title, artist=artist, album=album, index=task.playlist_index)
+        if (
+            task.playlist_title
+            and task.number_playlist_tracks
+            and task.playlist_index > 0
+            and "{index}" not in tmpl
+        ):
             raw_name = f"{task.playlist_index:02d} - {raw_name}"
         return sanitize_filename(raw_name)
 
@@ -529,6 +542,18 @@ class YtDlpEngine:
                     "crop='if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'",
                 ]
 
+            extract_args: list[str] = []
+            if task.normalize_audio:
+                extract_args.extend(["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"])
+            t_start = parse_time_seconds(task.trim_start)
+            t_end = parse_time_seconds(task.trim_end)
+            if t_start is not None and t_start > 0:
+                extract_args.extend(["-ss", str(t_start)])
+            if t_end is not None and (t_start is None or t_end > t_start):
+                extract_args.extend(["-to", str(t_end)])
+            if extract_args:
+                pp_args["extractaudio+ffmpeg_o"] = extract_args
+
             def progress_hook(d: dict) -> None:
                 if cancel_event.is_set():
                     raise DownloadCancelled("Download cancelled by user")
@@ -574,6 +599,20 @@ class YtDlpEngine:
                 ydl_opts["js_runtimes"] = js_runtimes
             if extractor_args:
                 ydl_opts["extractor_args"] = extractor_args
+            rate_bytes = parse_speed_limit_bytes(task.speed_limit)
+            if rate_bytes:
+                ydl_opts["ratelimit"] = rate_bytes
+            if task.proxy_url and task.proxy_url.strip():
+                ydl_opts["proxy"] = task.proxy_url.strip()
+            if task.custom_ytdlp_args and task.custom_ytdlp_args.strip():
+                try:
+                    extra_tokens = shlex.split(task.custom_ytdlp_args.strip())
+                    if "--geo-bypass" in extra_tokens:
+                        ydl_opts["geo_bypass"] = True
+                    if "--ignore-errors" in extra_tokens or "-i" in extra_tokens:
+                        ydl_opts["ignoreerrors"] = True
+                except Exception:
+                    pass
             apply_cookie_opts(ydl_opts, task.cookies_file, task.cookies_browser)
 
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -605,12 +644,50 @@ class YtDlpEngine:
                 )
 
             stem = self.build_output_stem(task)
+            if t_start is not None or t_end is not None:
+                stem = sanitize_filename(f"{stem} (clip)")
             with _DEST_LOCK:
                 dest = _unique_destination(out_dir, stem, task.format.value)
                 shutil.move(str(source), str(dest))
             return str(dest), dest.stat().st_size
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
+
+    def trim_audio_file(
+        self,
+        source_path: str,
+        start_text: str,
+        end_text: str,
+        output_suffix: str = "ringtone",
+    ) -> str:
+        """Trim an existing audio file using FFmpeg and return the new file path."""
+        ffmpeg_loc = self.ffmpeg_dir or find_ffmpeg_dir()
+        if not ffmpeg_loc:
+            raise RuntimeError("FFmpeg not found.")
+        ffmpeg_exe = str(Path(ffmpeg_loc) / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"))
+        src = Path(source_path)
+        if not src.is_file():
+            raise RuntimeError("Source file does not exist.")
+        t_start = parse_time_seconds(start_text)
+        t_end = parse_time_seconds(end_text)
+        if t_start is None and t_end is None:
+            raise RuntimeError("Please specify a start or end time.")
+        if t_start is not None and t_end is not None and t_end <= t_start:
+            raise RuntimeError("End time must be after start time.")
+
+        dest = _unique_destination(src.parent, sanitize_filename(f"{src.stem} ({output_suffix})"), src.suffix.lstrip("."))
+        cmd = [ffmpeg_exe, "-y", "-i", str(src)]
+        if t_start is not None:
+            cmd.extend(["-ss", str(t_start)])
+        if t_end is not None:
+            cmd.extend(["-to", str(t_end)])
+        cmd.extend(["-vn", str(dest)])
+        kwargs: dict = {"check": True, "stdout": subprocess.DEVNULL, "stderr": subprocess.PIPE}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.run(cmd, **kwargs)
+        return str(dest)
+
 
     def _entry_to_track(self, obj: dict) -> TrackItem | None:
         vid = obj.get("id")
@@ -637,3 +714,19 @@ class YtDlpEngine:
             url=raw_url,
             is_playlist=False,
         )
+
+
+def write_m3u8_playlist(dest_path: str | Path, tracks: list[DownloadedTrack], title: str = "") -> Path:
+    """Export tracks as a UTF-8 M3U8 playlist file."""
+    target = Path(dest_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#EXTM3U"]
+    if title:
+        lines.append(f"#PLAYLIST:{title}")
+    for t in tracks:
+        dur = int(t.duration_sec or -1)
+        label = f"{t.artist} - {t.title}" if t.artist else t.title
+        lines.append(f"#EXTINF:{dur},{label}")
+        lines.append(t.file_path)
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return target

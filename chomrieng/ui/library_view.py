@@ -43,6 +43,10 @@ class LibraryView(QWidget):
     play_clicked = Signal(object)
     delete_clicked = Signal(object)
     lyrics_clicked = Signal(object)
+    trim_clicked = Signal(object)
+    wifi_share_clicked = Signal()
+    export_m3u8_clicked = Signal(list)
+    bulk_edit_clicked = Signal(list)
 
     def __init__(self, image_cache: ImageCache, strings: AppStrings, output_dir: str) -> None:
         super().__init__()
@@ -68,6 +72,22 @@ class LibraryView(QWidget):
         header.addSpacing(8)
         header.addWidget(self.count_badge)
         header.addStretch(1)
+
+        self.wifi_btn = QPushButton()
+        self.wifi_btn.setObjectName("SecondaryBtn")
+        self.wifi_btn.clicked.connect(self.wifi_share_clicked.emit)
+        header.addWidget(self.wifi_btn)
+
+        self.bulk_btn = QPushButton()
+        self.bulk_btn.setObjectName("SecondaryBtn")
+        self.bulk_btn.clicked.connect(lambda: self.bulk_edit_clicked.emit(self._filtered_tracks()))
+        header.addWidget(self.bulk_btn)
+
+        self.m3u_btn = QPushButton()
+        self.m3u_btn.setObjectName("SecondaryBtn")
+        self.m3u_btn.clicked.connect(lambda: self.export_m3u8_clicked.emit(self._filtered_tracks()))
+        header.addWidget(self.m3u_btn)
+
         self.open_dir_btn = QPushButton()
         self.open_dir_btn.setObjectName("SecondaryBtn")
         self.open_dir_btn.clicked.connect(lambda: open_folder_in_os(self._output_dir))
@@ -98,6 +118,9 @@ class LibraryView(QWidget):
         if output_dir:
             self._output_dir = output_dir
         self.page_title.setText(strings.tab_library)
+        self.wifi_btn.setText(strings.wifi_share_btn)
+        self.bulk_btn.setText(strings.bulk_edit_btn)
+        self.m3u_btn.setText(strings.export_m3u8_btn)
         self.open_dir_btn.setText(strings.open_folder)
         self.folder_lbl.setText(f"{strings.save_folder_label}: {self._output_dir}")
         self.search_input.setPlaceholderText(strings.library_search_placeholder)
@@ -107,6 +130,8 @@ class LibraryView(QWidget):
         self._tracks = list(tracks)
         self.count_badge.setText(self._strings.tracks_count.format(count=len(self._tracks)))
         self.count_badge.setVisible(bool(self._tracks))
+        self.bulk_btn.setEnabled(bool(self._tracks))
+        self.m3u_btn.setEnabled(bool(self._tracks))
         self._render()
 
     def set_playback_state(self, track_id: str, is_playing: bool) -> None:
@@ -173,7 +198,7 @@ class LibraryView(QWidget):
             card.setObjectName("CardHighlight" if is_current else "Card")
             row = QHBoxLayout(card)
             row.setContentsMargins(12, 10, 14, 10)
-            row.setSpacing(10)
+            row.setSpacing(8)
 
             art = ArtworkLabel(self._cache, size=50, radius=10)
             art.set_url(track.thumbnail_url)
@@ -214,7 +239,7 @@ class LibraryView(QWidget):
 
             play_btn = QPushButton("⏸" if (is_current and self._is_playing) else "▶")
             play_btn.setObjectName("PrimaryBtn")
-            play_btn.setFixedWidth(42)
+            play_btn.setFixedWidth(40)
             play_btn.clicked.connect(lambda _=False, t=track: self.play_clicked.emit(t))
             row.addWidget(play_btn)
 
@@ -222,6 +247,11 @@ class LibraryView(QWidget):
             lrc_btn.setObjectName("SecondaryBtn")
             lrc_btn.clicked.connect(lambda _=False, t=track: self.lyrics_clicked.emit(t))
             row.addWidget(lrc_btn)
+
+            trim_btn = QPushButton(s.trim_btn)
+            trim_btn.setObjectName("SecondaryBtn")
+            trim_btn.clicked.connect(lambda _=False, t=track: self.trim_clicked.emit(t))
+            row.addWidget(trim_btn)
 
             show_btn = QPushButton(s.reveal_file)
             show_btn.setObjectName("SecondaryBtn")
