@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -41,6 +42,7 @@ def open_folder_in_os(path: str) -> None:
 class LibraryView(QWidget):
     play_clicked = Signal(object)
     delete_clicked = Signal(object)
+    lyrics_clicked = Signal(object)
 
     def __init__(self, image_cache: ImageCache, strings: AppStrings, output_dir: str) -> None:
         super().__init__()
@@ -48,12 +50,13 @@ class LibraryView(QWidget):
         self._strings = strings
         self._output_dir = output_dir
         self._tracks: list[DownloadedTrack] = []
+        self._filter_text = ""
         self._current_id = ""
         self._is_playing = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 16)
-        root.setSpacing(12)
+        root.setSpacing(10)
 
         header = QHBoxLayout()
         self.page_title = QLabel()
@@ -75,6 +78,10 @@ class LibraryView(QWidget):
         self.folder_lbl.setObjectName("MutedText")
         root.addWidget(self.folder_lbl)
 
+        self.search_input = QLineEdit()
+        self.search_input.textChanged.connect(self._on_filter_changed)
+        root.addWidget(self.search_input)
+
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.list_container = QWidget()
@@ -93,6 +100,7 @@ class LibraryView(QWidget):
         self.page_title.setText(strings.tab_library)
         self.open_dir_btn.setText(strings.open_folder)
         self.folder_lbl.setText(f"{strings.save_folder_label}: {self._output_dir}")
+        self.search_input.setPlaceholderText(strings.library_search_placeholder)
         self._render()
 
     def set_tracks(self, tracks: list[DownloadedTrack]) -> None:
@@ -104,6 +112,10 @@ class LibraryView(QWidget):
     def set_playback_state(self, track_id: str, is_playing: bool) -> None:
         self._current_id = track_id
         self._is_playing = is_playing
+        self._render()
+
+    def _on_filter_changed(self, text: str) -> None:
+        self._filter_text = text.strip().lower()
         self._render()
 
     def _confirm_delete(self, track: DownloadedTrack) -> None:
@@ -118,6 +130,15 @@ class LibraryView(QWidget):
         if reply == QMessageBox.StandardButton.Yes:
             self.delete_clicked.emit(track)
 
+    def _filtered_tracks(self) -> list[DownloadedTrack]:
+        if not self._filter_text:
+            return self._tracks
+        q = self._filter_text
+        return [
+            t for t in self._tracks
+            if q in t.title.lower() or q in t.artist.lower() or q in t.album.lower() or q in t.format.lower()
+        ]
+
     def _render(self) -> None:
         while self.list_layout.count():
             child = self.list_layout.takeAt(0)
@@ -125,32 +146,34 @@ class LibraryView(QWidget):
                 child.widget().deleteLater()
 
         s = self._strings
-        if not self._tracks:
+        items = self._filtered_tracks()
+        if not items:
             empty = QFrame()
             empty.setObjectName("Card")
             el = QVBoxLayout(empty)
             el.setContentsMargins(24, 48, 24, 48)
             el.setSpacing(8)
-            et = QLabel(s.library_empty_title)
+            et = QLabel(s.no_results if self._filter_text else s.library_empty_title)
             et.setStyleSheet("font-size: 16px; font-weight: 700;")
             et.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            es = QLabel(s.library_empty_subtitle)
-            es.setObjectName("MutedText")
-            es.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            es.setWordWrap(True)
             el.addWidget(et)
-            el.addWidget(es)
+            if not self._filter_text:
+                es = QLabel(s.library_empty_subtitle)
+                es.setObjectName("MutedText")
+                es.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                es.setWordWrap(True)
+                el.addWidget(es)
             self.list_layout.addWidget(empty)
             self.list_layout.addStretch(1)
             return
 
-        for track in self._tracks:
+        for track in items:
             is_current = track.id == self._current_id
             card = QFrame()
             card.setObjectName("CardHighlight" if is_current else "Card")
             row = QHBoxLayout(card)
             row.setContentsMargins(12, 10, 14, 10)
-            row.setSpacing(12)
+            row.setSpacing(10)
 
             art = ArtworkLabel(self._cache, size=50, radius=10)
             art.set_url(track.thumbnail_url)
@@ -164,6 +187,8 @@ class LibraryView(QWidget):
             meta.addWidget(t_lbl)
 
             sub_parts = [track.artist]
+            if track.album:
+                sub_parts.append(track.album)
             dur = format_duration(track.duration_sec)
             if dur:
                 sub_parts.append(dur)
@@ -175,6 +200,10 @@ class LibraryView(QWidget):
             fmt_badge = QLabel(track.format.upper())
             fmt_badge.setObjectName("Badge")
             badge_row.addWidget(fmt_badge)
+            if track.lyrics_path:
+                lrc_badge = QLabel("LRC")
+                lrc_badge.setObjectName("BadgeMint")
+                badge_row.addWidget(lrc_badge)
             if track.file_size_bytes > 0:
                 sz = QLabel(format_file_size(track.file_size_bytes))
                 sz.setObjectName("MutedText")
@@ -185,9 +214,14 @@ class LibraryView(QWidget):
 
             play_btn = QPushButton("⏸" if (is_current and self._is_playing) else "▶")
             play_btn.setObjectName("PrimaryBtn")
-            play_btn.setFixedWidth(44)
+            play_btn.setFixedWidth(42)
             play_btn.clicked.connect(lambda _=False, t=track: self.play_clicked.emit(t))
             row.addWidget(play_btn)
+
+            lrc_btn = QPushButton(s.view_lyrics)
+            lrc_btn.setObjectName("SecondaryBtn")
+            lrc_btn.clicked.connect(lambda _=False, t=track: self.lyrics_clicked.emit(t))
+            row.addWidget(lrc_btn)
 
             show_btn = QPushButton(s.reveal_file)
             show_btn.setObjectName("SecondaryBtn")

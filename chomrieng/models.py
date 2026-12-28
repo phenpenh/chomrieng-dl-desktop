@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import time
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 
@@ -24,7 +24,6 @@ class AudioFormat(str, Enum):
 
     @property
     def supports_thumbnail_embed(self) -> bool:
-        # yt-dlp embeds thumbnails reliably in MP3, M4A, and FLAC
         return self != AudioFormat.OPUS
 
     def description(self, is_khmer: bool) -> str:
@@ -74,6 +73,12 @@ class ThemeMode(str, Enum):
     DARK = "dark"
 
 
+class RepeatMode(str, Enum):
+    OFF = "off"
+    ALL = "all"
+    ONE = "one"
+
+
 class SearchFilter(str, Enum):
     SONGS = "songs"
     PLAYLISTS = "playlists"
@@ -119,8 +124,14 @@ class DownloadTask:
     embed_thumbnail: bool = True
     crop_thumbnail_square: bool = True
     embed_metadata: bool = True
+    fetch_lyrics: bool = False
     playlist_title: str = ""
+    playlist_index: int = 0
+    playlist_subfolder: bool = True
+    number_playlist_tracks: bool = True
     output_dir: str = ""
+    cookies_file: str = ""
+    cookies_browser: str = ""
     task_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     status: DownloadStatus = DownloadStatus.QUEUED
     progress: float = 0.0
@@ -128,6 +139,7 @@ class DownloadTask:
     eta: str = ""
     error_message: str = ""
     output_path: str = ""
+    lyrics_path: str = ""
     file_size_bytes: int = 0
     created_at: float = field(default_factory=time.time)
 
@@ -144,6 +156,7 @@ class DownloadedTrack:
     album: str = ""
     duration_sec: int = 0
     thumbnail_url: str = ""
+    lyrics_path: str = ""
     file_size_bytes: int = 0
     downloaded_at: float = field(default_factory=time.time)
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -165,6 +178,7 @@ class DownloadedTrack:
             quality=data.get("quality", "320"),
             file_name=data.get("file_name", ""),
             file_path=data.get("file_path", ""),
+            lyrics_path=data.get("lyrics_path", ""),
             file_size_bytes=int(data.get("file_size_bytes", 0) or 0),
             downloaded_at=float(data.get("downloaded_at", time.time())),
         )
@@ -189,10 +203,19 @@ class AppSettings:
     embed_thumbnail: bool = True
     crop_thumbnail_square: bool = True
     embed_metadata: bool = True
+    fetch_lyrics: bool = False
+    playlist_subfolder: bool = True
+    number_playlist_tracks: bool = True
+    skip_duplicates: bool = True
+    clipboard_watch: bool = False
+    close_to_tray: bool = True
+    cookies_file: str = ""
+    cookies_browser: str = ""
     language: AppLanguage = AppLanguage.KHMER
     theme_mode: ThemeMode = ThemeMode.SYSTEM
     output_dir: str = field(default_factory=default_music_dir)
     max_concurrent_downloads: int = 3
+    search_history: list[str] = field(default_factory=list)
     last_engine_update: str = ""
 
     def to_dict(self) -> dict:
@@ -202,10 +225,19 @@ class AppSettings:
             "embed_thumbnail": self.embed_thumbnail,
             "crop_thumbnail_square": self.crop_thumbnail_square,
             "embed_metadata": self.embed_metadata,
+            "fetch_lyrics": self.fetch_lyrics,
+            "playlist_subfolder": self.playlist_subfolder,
+            "number_playlist_tracks": self.number_playlist_tracks,
+            "skip_duplicates": self.skip_duplicates,
+            "clipboard_watch": self.clipboard_watch,
+            "close_to_tray": self.close_to_tray,
+            "cookies_file": self.cookies_file,
+            "cookies_browser": self.cookies_browser,
             "language": self.language.value,
             "theme_mode": self.theme_mode.value,
             "output_dir": self.output_dir,
             "max_concurrent_downloads": clamp_concurrency(self.max_concurrent_downloads),
+            "search_history": list(self.search_history[:15]),
             "last_engine_update": self.last_engine_update,
         }
 
@@ -217,16 +249,28 @@ class AppSettings:
             except Exception:
                 return fallback
 
+        raw_hist = data.get("search_history")
+        history = [str(x).strip() for x in raw_hist if str(x).strip()][:15] if isinstance(raw_hist, list) else []
+
         return cls(
             default_format=safe_enum(AudioFormat, data.get("default_format"), AudioFormat.MP3),
             default_quality=safe_enum(AudioQuality, data.get("default_quality"), AudioQuality.KBPS_320),
             embed_thumbnail=bool(data.get("embed_thumbnail", True)),
             crop_thumbnail_square=bool(data.get("crop_thumbnail_square", True)),
             embed_metadata=bool(data.get("embed_metadata", True)),
+            fetch_lyrics=bool(data.get("fetch_lyrics", False)),
+            playlist_subfolder=bool(data.get("playlist_subfolder", True)),
+            number_playlist_tracks=bool(data.get("number_playlist_tracks", True)),
+            skip_duplicates=bool(data.get("skip_duplicates", True)),
+            clipboard_watch=bool(data.get("clipboard_watch", False)),
+            close_to_tray=bool(data.get("close_to_tray", True)),
+            cookies_file=str(data.get("cookies_file", "")),
+            cookies_browser=str(data.get("cookies_browser", "")),
             language=safe_enum(AppLanguage, data.get("language"), AppLanguage.KHMER),
             theme_mode=safe_enum(ThemeMode, data.get("theme_mode"), ThemeMode.SYSTEM),
             output_dir=str(data.get("output_dir") or default_music_dir()),
             max_concurrent_downloads=clamp_concurrency(data.get("max_concurrent_downloads", 3)),
+            search_history=history,
             last_engine_update=str(data.get("last_engine_update", "")),
         )
 

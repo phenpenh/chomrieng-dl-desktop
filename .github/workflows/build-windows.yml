@@ -27,7 +27,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Run unit tests
+      - name: Run unit and UI smoke tests
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -v
@@ -37,7 +37,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path bin | Out-Null
 
-          # FFmpeg + ffprobe
           $ffZip = "$env:TEMP\ffmpeg.zip"
           $ffDir = "$env:TEMP\ffmpeg_extract"
           Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $ffZip -UseBasicParsing
@@ -45,7 +44,6 @@ jobs:
           Copy-Item (Get-ChildItem -Path $ffDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1).FullName -Destination "bin\ffmpeg.exe" -Force
           Copy-Item (Get-ChildItem -Path $ffDir -Recurse -Filter "ffprobe.exe" | Select-Object -First 1).FullName -Destination "bin\ffprobe.exe" -Force
 
-          # Deno (JavaScript runtime required by yt-dlp 2026+ for YouTube extraction)
           $denoZip = "$env:TEMP\deno.zip"
           $denoDir = "$env:TEMP\deno_extract"
           Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile $denoZip -UseBasicParsing
@@ -61,36 +59,61 @@ jobs:
         shell: pwsh
         run: |
           $readme = @"
-          Chomrieng DL Desktop v1.0.3 (Windows x64)
+          Chomrieng DL Desktop v1.1.0 (Windows x64)
           -----------------------------------------
           1. Keep all files inside this folder together.
           2. Double-click ChomriengDL.exe to launch.
           3. If Windows SmartScreen appears, click 'More info' -> 'Run anyway'.
           4. Downloaded songs are saved to Music\Chomrieng by default.
-          5. Supports 1-5 simultaneous downloads (default: 3).
+          5. Supports 1-5 simultaneous downloads, synced .lrc lyrics, cookies, tray mode, and auto Light/Dark theme.
           "@
           Set-Content -Path "dist\ChomriengDL\HOW_TO_RUN.txt" -Value $readme -Encoding UTF8
           Compress-Archive -Path "dist\ChomriengDL\*" -DestinationPath "ChomriengDL-Windows-x64.zip" -Force
-          Get-Item "ChomriengDL-Windows-x64.zip" | Select-Object Name, Length
 
-      - name: Upload workflow artifact
+      - name: Build Windows Installer (Setup.exe) with Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $cand = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $cand) {
+              $iscc = $cand
+            } else {
+              choco install innosetup -y --no-progress
+              $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            }
+          }
+          & $iscc installer.iss
+          Get-Item installer_out\ChomriengDL-Setup-v1.1.0.exe | Select-Object Name, Length
+
+      - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ChomriengDL-Windows-x64
-          path: ChomriengDL-Windows-x64.zip
+          name: ChomriengDL-Windows-v1.1.0
+          path: |
+            ChomriengDL-Windows-x64.zip
+            installer_out\ChomriengDL-Setup-v1.1.0.exe
           retention-days: 30
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.3
-          name: "Chomrieng DL Desktop v1.0.3 (Windows)"
+          tag_name: v1.1.0
+          name: "Chomrieng DL Desktop v1.1.0 (Windows)"
           body: |
-            ### New in v1.0.3
-            - **Simultaneous Downloads (3–5 at a time):** Default increased to **3 concurrent downloads**, adjustable from **1 to 5** right in the **Queue** header and **Settings**.
-            - Thread-safe destination filename lock so parallel downloads never collide.
-            - Active count badge (e.g. `3/5`) on the Queue header.
-          files: ChomriengDL-Windows-x64.zip
+            ### New in v1.1.0
+            - **Metadata Editor** inside download dialog (edit Title, Artist, Album before saving — written cleanly via `mutagen`).
+            - **Synced Lyrics (`.lrc`)** via LRCLIB + built-in Lyrics viewer.
+            - **Playlist Subfolders & Track Numbering** (`Music\Chomrieng\<Playlist>\01 - Artist - Title.mp3`).
+            - **Duplicate Check** badge in Search & Playlist dialog + Skip Duplicates option.
+            - **Library Search/Filter** + **Full Mini Player** (Volume, Shuffle, Repeat Off/All/One, Lyrics).
+            - **Search History**, **Drag & Drop URLs** (single or multi-link), **Clipboard Watcher**, **System Tray**.
+            - **Cookies Support** (`cookies.txt` or Chrome/Edge/Firefox/Brave) for private/age-restricted/bot-checked songs.
+            - **Backup Export/Import (`.json`)** + **GitHub Update Checker**.
+            - **Windows Installer (`ChomriengDL-Setup-v1.1.0.exe`)** + portable `.zip`!
+          files: |
+            ChomriengDL-Windows-x64.zip
+            installer_out\ChomriengDL-Setup-v1.1.0.exe
           draft: false
           prerelease: false
         env:

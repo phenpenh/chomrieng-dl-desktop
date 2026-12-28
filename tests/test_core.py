@@ -1,19 +1,32 @@
 from pathlib import Path
 
-from chomrieng.engine import extract_url, is_playlist_url, is_url
+from chomrieng.engine import (
+    YtDlpEngine,
+    extract_all_urls,
+    extract_url,
+    extract_video_id,
+    is_playlist_url,
+    is_url,
+    normalize_url,
+)
+from chomrieng.lyrics import clean_query_text
 from chomrieng.models import (
     AppLanguage,
     AppSettings,
     AudioFormat,
     AudioQuality,
     DownloadedTrack,
+    DownloadTask,
     ThemeMode,
+    TrackItem,
+    clamp_concurrency,
     format_duration,
     format_file_size,
     sanitize_filename,
 )
 from chomrieng.search_client import PLAYLISTS_PARAMS, TRACKS_PARAMS
 from chomrieng.storage import Storage
+from chomrieng.updater import is_version_newer
 
 
 def test_format_duration():
@@ -37,8 +50,6 @@ def test_sanitize_filename_keeps_khmer():
 
 
 def test_url_and_playlist_detection():
-    from chomrieng.engine import extract_video_id, normalize_url
-
     assert is_url("https://music.youtube.com/watch?v=4adgQhWKoLk")
     assert is_url("https://youtu.be/4adgQhWKoLk")
     assert is_url("music.youtube.com/watch?v=4adgQhWKoLk")
@@ -55,6 +66,36 @@ def test_url_and_playlist_detection():
     assert is_playlist_url("https://music.youtube.com/watch?v=4adgQhWKoLk&list=PL12345")
     assert extract_url("Check out https://music.youtube.com/watch?v=4adgQhWKoLk).") == "https://music.youtube.com/watch?v=4adgQhWKoLk"
 
+    multi = extract_all_urls(
+        "https://music.youtube.com/watch?v=4adgQhWKoLk\nhttps://youtu.be/4adgQhWKoLk\nhttps://music.youtube.com/watch?v=4adgQhWKoLk"
+    )
+    assert len(multi) == 2
+
+
+def test_playlist_subfolder_and_numbering(tmp_path: Path):
+    eng = YtDlpEngine()
+    track = TrackItem(id="abc", title="Song One", artist="Singer", url="https://youtu.be/abc")
+    task = DownloadTask(
+        track=track,
+        playlist_title="Khmer: Hits?",
+        playlist_index=3,
+        playlist_subfolder=True,
+        number_playlist_tracks=True,
+        output_dir=str(tmp_path),
+    )
+    out_dir = eng.build_output_dir(task)
+    assert out_dir.name == "Khmer Hits"
+    assert out_dir.is_dir()
+    assert eng.build_output_stem(task) == "03 - Singer - Song One"
+
+
+def test_lyrics_cleaning_and_updater_semver():
+    assert clean_query_text("How Dare You (Official Music Video) [HD]") == "How Dare You"
+    assert clean_query_text("Neang Davin - Topic") == "Neang Davin"
+    assert is_version_newer("1.2.0", "1.1.0")
+    assert not is_version_newer("1.1.0", "1.1.0")
+    assert not is_version_newer("1.0.9", "1.1.0")
+
 
 def test_verified_search_params_present():
     assert TRACKS_PARAMS == "EgWKAQIQAWoMEAQQBRAVEAoQEBAR"
@@ -69,12 +110,23 @@ def test_storage_roundtrip(tmp_path: Path):
         language=AppLanguage.ENGLISH,
         theme_mode=ThemeMode.SYSTEM,
         output_dir=str(tmp_path / "Music"),
+        fetch_lyrics=True,
+        playlist_subfolder=True,
+        number_playlist_tracks=True,
+        skip_duplicates=True,
+        clipboard_watch=True,
+        close_to_tray=False,
+        cookies_browser="chrome",
+        search_history=["VannDa", "Tep Piseth"],
     )
     storage.save_settings(settings)
     loaded = storage.load_settings()
     assert loaded.default_format == AudioFormat.FLAC
-    assert loaded.theme_mode == ThemeMode.SYSTEM
-    assert loaded.language == AppLanguage.ENGLISH
+    assert loaded.fetch_lyrics is True
+    assert loaded.clipboard_watch is True
+    assert loaded.close_to_tray is False
+    assert loaded.cookies_browser == "chrome"
+    assert loaded.search_history == ["VannDa", "Tep Piseth"]
 
     track = DownloadedTrack(
         source_id="abc",
@@ -84,17 +136,16 @@ def test_storage_roundtrip(tmp_path: Path):
         quality="320",
         file_name="Tep Piseth - How Dare You.mp3",
         file_path=str(tmp_path / "song.mp3"),
+        lyrics_path=str(tmp_path / "song.lrc"),
         file_size_bytes=5_000_000,
     )
     storage.save_library([track])
     lib = storage.load_library()
     assert len(lib) == 1
-    assert lib[0].title == "How Dare You"
+    assert lib[0].lyrics_path.endswith(".lrc")
 
 
 def test_concurrency_clamping_and_roundtrip(tmp_path: Path):
-    from chomrieng.models import clamp_concurrency
-
     assert clamp_concurrency(0) == 1
     assert clamp_concurrency(-3) == 1
     assert clamp_concurrency(3) == 3

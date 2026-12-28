@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -26,6 +28,7 @@ from ..models import (
     AudioFormat,
     AudioQuality,
     PlaylistInfo,
+    RepeatMode,
     TrackItem,
     format_duration,
 )
@@ -155,16 +158,16 @@ class FormatDialog(QDialog):
         image_cache: ImageCache,
     ) -> None:
         super().__init__(parent)
+        self.track = track
         self.strings = strings
         self.settings = settings
         self.setWindowTitle(strings.start_download)
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(490)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(14)
+        layout.setSpacing(11)
 
-        # Header
         header = QHBoxLayout()
         art = ArtworkLabel(image_cache, size=62, radius=12)
         art.set_url(track.thumbnail_url)
@@ -184,29 +187,56 @@ class FormatDialog(QDialog):
         header.addLayout(info, 1)
         layout.addLayout(header)
 
-        # Format
-        fmt_lbl = QLabel(strings.audio_format)
-        fmt_lbl.setStyleSheet("font-weight: 700;")
-        layout.addWidget(fmt_lbl)
+        # Metadata editor
+        meta_card = QFrame()
+        meta_card.setObjectName("Card")
+        ml = QVBoxLayout(meta_card)
+        ml.setContentsMargins(12, 10, 12, 10)
+        ml.setSpacing(6)
+        self.title_edit = QLineEdit(track.title)
+        self.title_edit.setPlaceholderText(strings.meta_title_label)
+        self.artist_edit = QLineEdit(track.artist)
+        self.artist_edit.setPlaceholderText(strings.meta_artist_label)
+        self.album_edit = QLineEdit(track.album)
+        self.album_edit.setPlaceholderText(strings.meta_album_label)
+        for lbl_txt, widget in (
+            (strings.meta_title_label, self.title_edit),
+            (strings.meta_artist_label, self.artist_edit),
+            (strings.meta_album_label, self.album_edit),
+        ):
+            r = QHBoxLayout()
+            lbl = QLabel(lbl_txt)
+            lbl.setFixedWidth(135)
+            lbl.setObjectName("MutedText")
+            r.addWidget(lbl)
+            r.addWidget(widget, 1)
+            ml.addLayout(r)
+        layout.addWidget(meta_card)
+
+        # Format / Quality row
+        fq_row = QHBoxLayout()
+        fmt_col = QVBoxLayout()
+        fmt_col.addWidget(QLabel(strings.audio_format))
         self.format_combo = QComboBox()
         for fmt in AudioFormat:
             self.format_combo.addItem(fmt.label, fmt)
         self.format_combo.setCurrentIndex(list(AudioFormat).index(settings.default_format))
-        layout.addWidget(self.format_combo)
+        fmt_col.addWidget(self.format_combo)
 
-        self.fmt_desc = QLabel()
-        self.fmt_desc.setObjectName("MutedText")
-        layout.addWidget(self.fmt_desc)
-
-        # Quality
-        qual_lbl = QLabel(strings.audio_quality)
-        qual_lbl.setStyleSheet("font-weight: 700;")
-        layout.addWidget(qual_lbl)
+        q_col = QVBoxLayout()
+        q_col.addWidget(QLabel(strings.audio_quality))
         self.quality_combo = QComboBox()
         for q in AudioQuality:
             self.quality_combo.addItem(q.label, q)
         self.quality_combo.setCurrentIndex(list(AudioQuality).index(settings.default_quality))
-        layout.addWidget(self.quality_combo)
+        q_col.addWidget(self.quality_combo)
+        fq_row.addLayout(fmt_col, 1)
+        fq_row.addLayout(q_col, 1)
+        layout.addLayout(fq_row)
+
+        self.fmt_desc = QLabel()
+        self.fmt_desc.setObjectName("MutedText")
+        layout.addWidget(self.fmt_desc)
 
         self.lossless_note = QLabel(strings.lossless_note)
         self.lossless_note.setObjectName("MutedText")
@@ -217,23 +247,25 @@ class FormatDialog(QDialog):
         opts_card.setObjectName("Card")
         opts_layout = QVBoxLayout(opts_card)
         opts_layout.setContentsMargins(14, 10, 14, 10)
-        opts_layout.setSpacing(8)
+        opts_layout.setSpacing(7)
         self.cb_thumb = QCheckBox(strings.embed_cover_art)
         self.cb_thumb.setChecked(settings.embed_thumbnail)
         self.cb_crop = QCheckBox(strings.crop_square)
         self.cb_crop.setChecked(settings.crop_thumbnail_square)
         self.cb_meta = QCheckBox(strings.embed_metadata)
         self.cb_meta.setChecked(settings.embed_metadata)
+        self.cb_lyrics = QCheckBox(strings.fetch_lyrics)
+        self.cb_lyrics.setChecked(settings.fetch_lyrics)
         opts_layout.addWidget(self.cb_thumb)
         opts_layout.addWidget(self.cb_crop)
         opts_layout.addWidget(self.cb_meta)
+        opts_layout.addWidget(self.cb_lyrics)
         layout.addWidget(opts_card)
 
         self.format_combo.currentIndexChanged.connect(self._sync_ui)
         self.cb_thumb.toggled.connect(self._sync_ui)
         self._sync_ui()
 
-        # Buttons
         btns = QHBoxLayout()
         btns.addStretch(1)
         cancel_btn = QPushButton(strings.cancel)
@@ -254,13 +286,17 @@ class FormatDialog(QDialog):
         self.cb_thumb.setEnabled(fmt.supports_thumbnail_embed)
         self.cb_crop.setEnabled(fmt.supports_thumbnail_embed and self.cb_thumb.isChecked())
 
-    def selected_options(self) -> tuple[AudioFormat, AudioQuality, bool, bool, bool]:
+    def selected_options(self) -> tuple[AudioFormat, AudioQuality, bool, bool, bool, bool, str, str, str]:
         return (
             AudioFormat(self.format_combo.currentData()),
             AudioQuality(self.quality_combo.currentData()),
             self.cb_thumb.isChecked(),
             self.cb_crop.isChecked(),
             self.cb_meta.isChecked(),
+            self.cb_lyrics.isChecked(),
+            self.title_edit.text().strip() or self.track.title,
+            self.artist_edit.text().strip() or self.track.artist,
+            self.album_edit.text().strip(),
         )
 
 
@@ -272,18 +308,19 @@ class PlaylistDialog(QDialog):
         settings: AppSettings,
         strings: AppStrings,
         image_cache: ImageCache,
+        existing_ids: set[str] | None = None,
     ) -> None:
         super().__init__(parent)
         self.playlist = playlist
         self.strings = strings
+        self._existing_ids = existing_ids or set()
         self.setWindowTitle(strings.playlist_title)
-        self.setMinimumSize(560, 520)
+        self.setMinimumSize(600, 560)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
 
-        # Header
         header = QHBoxLayout()
         art = ArtworkLabel(image_cache, size=68, radius=12)
         art.set_url(playlist.thumbnail_url)
@@ -299,7 +336,6 @@ class PlaylistDialog(QDialog):
         header.addLayout(info, 1)
         layout.addLayout(header)
 
-        # Format / Quality row
         fmt_row = QHBoxLayout()
         self.format_combo = QComboBox()
         for fmt in AudioFormat:
@@ -323,7 +359,11 @@ class PlaylistDialog(QDialog):
         self.quality_combo.setEnabled(settings.default_format.supports_bitrate)
         layout.addLayout(fmt_row)
 
-        # Select / Deselect row
+        self.cb_skip_dups = QCheckBox(strings.skip_duplicates)
+        self.cb_skip_dups.setChecked(settings.skip_duplicates)
+        self.cb_skip_dups.toggled.connect(self._apply_skip_dups)
+        layout.addWidget(self.cb_skip_dups)
+
         sel_row = QHBoxLayout()
         sel_row.addWidget(QLabel(strings.playlist_title))
         sel_row.addStretch(1)
@@ -333,36 +373,39 @@ class PlaylistDialog(QDialog):
         sel_row.addWidget(self.toggle_btn)
         layout.addLayout(sel_row)
 
-        # Track list
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         container = QWidget()
         list_layout = QVBoxLayout(container)
         list_layout.setContentsMargins(0, 0, 6, 0)
         list_layout.setSpacing(6)
-        self._checks: list[tuple[QCheckBox, TrackItem]] = []
+        self._checks: list[tuple[QCheckBox, TrackItem, int, bool]] = []
         for idx, track in enumerate(playlist.tracks, 1):
+            is_dup = track.id in self._existing_ids
             row = QFrame()
             row.setObjectName("Card")
             rl = QHBoxLayout(row)
             rl.setContentsMargins(10, 6, 10, 6)
             dur = format_duration(track.duration_sec)
-            label_text = f"{idx}. {track.title}"
+            label_text = f"{idx:02d}. {track.title}"
             if track.artist:
                 label_text += f"  —  {track.artist}"
             if dur:
                 label_text += f"  ({dur})"
             cb = QCheckBox(label_text)
-            cb.setChecked(True)
+            cb.setChecked(not (is_dup and settings.skip_duplicates))
             cb.toggled.connect(self._update_count)
             rl.addWidget(cb, 1)
+            if is_dup:
+                dup_badge = QLabel(strings.already_downloaded)
+                dup_badge.setObjectName("BadgeMint")
+                rl.addWidget(dup_badge)
             list_layout.addWidget(row)
-            self._checks.append((cb, track))
+            self._checks.append((cb, track, idx, is_dup))
         list_layout.addStretch(1)
         scroll.setWidget(container)
         layout.addWidget(scroll, 1)
 
-        # Action buttons
         btns = QHBoxLayout()
         btns.addStretch(1)
         cancel_btn = QPushButton(strings.cancel)
@@ -376,14 +419,24 @@ class PlaylistDialog(QDialog):
         layout.addLayout(btns)
         self._update_count()
 
+    def _apply_skip_dups(self, skip: bool) -> None:
+        if skip:
+            for cb, _, _, is_dup in self._checks:
+                if is_dup:
+                    cb.setChecked(False)
+        self._update_count()
+
     def _toggle_all(self) -> None:
-        all_checked = all(cb.isChecked() for cb, _ in self._checks)
-        for cb, _ in self._checks:
-            cb.setChecked(not all_checked)
+        all_checked = all(cb.isChecked() for cb, _, _, _ in self._checks)
+        for cb, _, _, is_dup in self._checks:
+            if not all_checked and is_dup and self.cb_skip_dups.isChecked():
+                cb.setChecked(False)
+            else:
+                cb.setChecked(not all_checked)
         self._update_count()
 
     def _update_count(self) -> None:
-        count = sum(1 for cb, _ in self._checks if cb.isChecked())
+        count = sum(1 for cb, _, _, _ in self._checks if cb.isChecked())
         all_checked = count == len(self._checks) and count > 0
         self.toggle_btn.setText(self.strings.deselect_all if all_checked else self.strings.select_all)
         self.ok_btn.setEnabled(count > 0)
@@ -393,13 +446,34 @@ class PlaylistDialog(QDialog):
             else self.strings.download_selected.format(count=count)
         )
 
-    def selected(self) -> tuple[list[TrackItem], AudioFormat, AudioQuality]:
-        tracks = [t for cb, t in self._checks if cb.isChecked()]
+    def selected(self) -> tuple[list[tuple[TrackItem, int]], AudioFormat, AudioQuality]:
+        chosen = [(t, idx) for cb, t, idx, _ in self._checks if cb.isChecked()]
         return (
-            tracks,
+            chosen,
             AudioFormat(self.format_combo.currentData()),
             AudioQuality(self.quality_combo.currentData()),
         )
+
+
+class LyricsDialog(QDialog):
+    def __init__(self, parent: QWidget, title: str, lyrics_text: str, strings: AppStrings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"{strings.view_lyrics} — {title}")
+        self.setMinimumSize(460, 460)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(10)
+        hdr = QLabel(title)
+        hdr.setStyleSheet("font-size: 15px; font-weight: 700;")
+        hdr.setWordWrap(True)
+        layout.addWidget(hdr)
+        view = QPlainTextEdit(lyrics_text)
+        view.setReadOnly(True)
+        layout.addWidget(view, 1)
+        close_btn = QPushButton(strings.cancel)
+        close_btn.setObjectName("SecondaryBtn")
+        close_btn.clicked.connect(self.accept)
+        layout.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
 
 
 class MiniPlayerBar(QFrame):
@@ -407,6 +481,10 @@ class MiniPlayerBar(QFrame):
     prev_clicked = Signal()
     next_clicked = Signal()
     seek_requested = Signal(float)
+    volume_changed = Signal(float)
+    shuffle_toggled = Signal()
+    repeat_cycled = Signal()
+    lyrics_clicked = Signal()
     close_clicked = Signal()
 
     def __init__(self, image_cache: ImageCache) -> None:
@@ -415,8 +493,8 @@ class MiniPlayerBar(QFrame):
         self._seeking = False
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 10, 16, 10)
-        layout.setSpacing(12)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(8)
 
         self.artwork = ArtworkLabel(image_cache, size=44, radius=8)
         layout.addWidget(self.artwork)
@@ -432,35 +510,65 @@ class MiniPlayerBar(QFrame):
         layout.addLayout(meta, 1)
 
         controls = QHBoxLayout()
-        controls.setSpacing(6)
+        controls.setSpacing(4)
+        self.shuffle_btn = QPushButton("🔀")
+        self.shuffle_btn.setObjectName("ChipBtn")
+        self.shuffle_btn.setCheckable(True)
+        self.shuffle_btn.setFixedSize(34, 32)
+        self.shuffle_btn.clicked.connect(self.shuffle_toggled.emit)
+
         self.prev_btn = QPushButton("⏮")
         self.prev_btn.setObjectName("SecondaryBtn")
-        self.prev_btn.setFixedSize(34, 34)
+        self.prev_btn.setFixedSize(34, 32)
         self.prev_btn.clicked.connect(self.prev_clicked.emit)
 
         self.play_btn = QPushButton("⏸")
         self.play_btn.setObjectName("PrimaryBtn")
-        self.play_btn.setFixedSize(40, 34)
+        self.play_btn.setFixedSize(40, 32)
         self.play_btn.clicked.connect(self.toggle_play.emit)
 
         self.next_btn = QPushButton("⏭")
         self.next_btn.setObjectName("SecondaryBtn")
-        self.next_btn.setFixedSize(34, 34)
+        self.next_btn.setFixedSize(34, 32)
         self.next_btn.clicked.connect(self.next_clicked.emit)
+
+        self.repeat_btn = QPushButton("🔁")
+        self.repeat_btn.setObjectName("ChipBtn")
+        self.repeat_btn.setCheckable(True)
+        self.repeat_btn.setFixedSize(36, 32)
+        self.repeat_btn.clicked.connect(self.repeat_cycled.emit)
+
+        controls.addWidget(self.shuffle_btn)
         controls.addWidget(self.prev_btn)
         controls.addWidget(self.play_btn)
         controls.addWidget(self.next_btn)
+        controls.addWidget(self.repeat_btn)
         layout.addLayout(controls)
 
         self.time_lbl = QLabel("0:00")
         self.time_lbl.setObjectName("MutedText")
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 1000)
-        self.slider.setFixedWidth(180)
+        self.slider.setFixedWidth(135)
         self.slider.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
         self.slider.sliderReleased.connect(self._on_seek_released)
         layout.addWidget(self.time_lbl)
         layout.addWidget(self.slider)
+
+        vol_lbl = QLabel("🔊")
+        self.vol_slider = QSlider(Qt.Orientation.Horizontal)
+        self.vol_slider.setRange(0, 100)
+        self.vol_slider.setValue(90)
+        self.vol_slider.setFixedWidth(74)
+        self.vol_slider.valueChanged.connect(lambda v: self.volume_changed.emit(v / 100.0))
+        layout.addWidget(vol_lbl)
+        layout.addWidget(self.vol_slider)
+
+        self.lyrics_btn = QPushButton("📝")
+        self.lyrics_btn.setObjectName("SecondaryBtn")
+        self.lyrics_btn.setFixedSize(32, 30)
+        self.lyrics_btn.clicked.connect(self.lyrics_clicked.emit)
+        layout.addWidget(self.lyrics_btn)
 
         self.close_btn = QPushButton("✕")
         self.close_btn.setObjectName("SecondaryBtn")
@@ -483,6 +591,11 @@ class MiniPlayerBar(QFrame):
 
     def update_playing(self, is_playing: bool) -> None:
         self.play_btn.setText("⏸" if is_playing else "▶")
+
+    def update_modes(self, shuffle: bool, repeat_mode: RepeatMode) -> None:
+        self.shuffle_btn.setChecked(shuffle)
+        self.repeat_btn.setChecked(repeat_mode != RepeatMode.OFF)
+        self.repeat_btn.setText("🔂" if repeat_mode == RepeatMode.ONE else "🔁")
 
     def update_position(self, pos_ms: int, dur_ms: int) -> None:
         self.time_lbl.setText(

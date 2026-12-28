@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import sys
@@ -12,6 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
+from .lyrics import save_lrc_for_audio
 from .models import (
     AudioFormat,
     DownloadTask,
@@ -51,7 +51,6 @@ def _candidate_bin_dirs() -> list[Path]:
 
 
 def find_ffmpeg_dir() -> str | None:
-    """Locate ffmpeg/ffprobe bundled inside PyInstaller package, beside exe, or on PATH."""
     exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
     for folder in _candidate_bin_dirs():
         if (folder / exe_name).is_file():
@@ -63,17 +62,14 @@ def find_ffmpeg_dir() -> str | None:
 
 
 def find_js_runtimes() -> dict[str, dict]:
-    """Find bundled deno.exe (preferred by yt-dlp 2026+) or system deno/node for YouTube JS challenges."""
     deno_name = "deno.exe" if sys.platform == "win32" else "deno"
     for folder in _candidate_bin_dirs():
         candidate = folder / deno_name
         if candidate.is_file():
             return {"deno": {"path": str(candidate)}}
-
     system_deno = shutil.which("deno")
     if system_deno:
         return {"deno": {"path": system_deno}}
-
     system_node = shutil.which("node")
     if system_node:
         return {"node": {"path": system_node}}
@@ -81,7 +77,6 @@ def find_js_runtimes() -> dict[str, dict]:
 
 
 def extract_url(text: str) -> str | None:
-    """Extract and clean a URL from pasted text (supports share text and missing https://)."""
     raw = (text or "").strip()
     if not raw:
         return None
@@ -92,6 +87,21 @@ def extract_url(text: str) -> str | None:
     if not url.lower().startswith(("http://", "https://")):
         url = f"https://{url}"
     return url
+
+
+def extract_all_urls(text: str) -> list[str]:
+    """Extract all unique YouTube / YouTube Music URLs from multi-line or dropped text."""
+    if not text:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for token in re.split(r"[\s\r\n]+", text):
+        url = extract_url(token)
+        if url and ("youtube.com" in url.lower() or "youtu.be" in url.lower()):
+            if url not in seen:
+                seen.add(url)
+                found.append(url)
+    return found
 
 
 def normalize_url(text: str) -> str | None:
@@ -133,8 +143,7 @@ def is_playlist_url(url: str) -> bool:
         return False
     list_id = match.group(1)
     has_video = extract_video_id(cleaned) is not None
-    # Auto-generated radio mixes / liked mixes on a watch?v= link should resolve as the song
-    if has_video and (list_id.startswith(("RD", "LL", "UL"))):
+    if has_video and list_id.startswith(("RD", "LL", "UL")):
         return False
     return bool(list_id)
 
@@ -144,7 +153,11 @@ def _fetch_oembed(video_url: str) -> TrackItem | None:
     if not vid:
         return None
     try:
-        target = f"https://www.youtube.com/oembed?url={urllib.parse.quote(f'https://music.youtube.com/watch?v={vid}', safe='')}&format=json"
+        target = (
+            "https://www.youtube.com/oembed?url="
+            + urllib.parse.quote(f"https://music.youtube.com/watch?v={vid}", safe="")
+            + "&format=json"
+        )
         req = urllib.request.Request(
             target,
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
@@ -179,6 +192,83 @@ def _unique_destination(folder: Path, base_name: str, ext: str) -> Path:
 
 def _clean_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text or "").strip()
+
+
+def apply_cookie_opts(opts: dict, cookies_file: str = "", cookies_browser: str = "") -> None:
+    if cookies_file and Path(cookies_file).is_file():
+        opts["cookiefile"] = cookies_file
+    elif cookies_browser:
+        opts["cookiesfrombrowser"] = (cookies_browser.lower().strip(),)
+
+
+def apply_custom_metadata(
+    file_path: Path,
+    fmt: AudioFormat,
+    title: str,
+    artist: str,
+    album: str = "",
+    track_number: int = 0,
+) -> None:
+    """Write edited UTF-8 metadata (Khmer-safe) cleanly using mutagen."""
+    try:
+        if fmt == AudioFormat.MP3:
+            from mutagen.id3 import ID3, TALB, TIT2, TPE1, TRCK, ID3NoHeaderError
+
+            try:
+                tags = ID3(str(file_path))
+            except ID3NoHeaderError:
+                tags = ID3()
+            if title:
+                tags["TIT2"] = TIT2(encoding=3, text=title)
+            if artist:
+                tags["TPE1"] = TPE1(encoding=3, text=artist)
+            if album:
+                tags["TALB"] = TALB(encoding=3, text=album)
+            if track_number > 0:
+                tags["TRCK"] = TRCK(encoding=3, text=str(track_number))
+            tags.save(str(file_path), v2_version=3)
+        elif fmt == AudioFormat.M4A:
+            from mutagen.mp4 import MP4
+
+            audio = MP4(str(file_path))
+            if title:
+                audio["\xa9nam"] = [title]
+            if artist:
+                audio["\xa9ART"] = [artist]
+            if album:
+                audio["\xa9alb"] = [album]
+            if track_number > 0:
+                audio["trkn"] = [(track_number, 0)]
+            audio.save()
+        elif fmt == AudioFormat.FLAC:
+            from mutagen.flac import FLAC
+
+            audio = FLAC(str(file_path))
+            if title:
+                audio["title"] = [title]
+            if artist:
+                audio["artist"] = [artist]
+            if album:
+                audio["album"] = [album]
+            if track_number > 0:
+                audio["tracknumber"] = [str(track_number)]
+            audio.save()
+        elif fmt == AudioFormat.OPUS:
+            from mutagen.oggopus import OggOpus
+
+            audio = OggOpus(str(file_path))
+            if title:
+                audio["title"] = [title]
+            if artist:
+                audio["artist"] = [artist]
+            if album:
+                audio["album"] = [album]
+            if track_number > 0:
+                audio["tracknumber"] = [str(track_number)]
+            audio.save()
+    except Exception:
+        # Never fail a completed download solely because of optional tag overrides
+        pass
 
 
 class YtDlpEngine:
@@ -221,7 +311,12 @@ class YtDlpEngine:
                 results.append(item)
         return results
 
-    def resolve_url(self, raw_url: str) -> PlaylistInfo:
+    def resolve_url(
+        self,
+        raw_url: str,
+        cookies_file: str = "",
+        cookies_browser: str = "",
+    ) -> PlaylistInfo:
         import yt_dlp
 
         clean_url = normalize_url(raw_url)
@@ -230,7 +325,6 @@ class YtDlpEngine:
 
         playlist_mode = is_playlist_url(clean_url)
 
-        # Fast path (~0.08s, immune to JS/bot checks) for single track links via oEmbed
         if not playlist_mode:
             vid = extract_video_id(clean_url)
             if vid:
@@ -257,6 +351,7 @@ class YtDlpEngine:
         }
         if self.js_runtimes:
             opts["js_runtimes"] = self.js_runtimes
+        apply_cookie_opts(opts, cookies_file, cookies_browser)
 
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(clean_url, download=False) or {}
@@ -298,27 +393,39 @@ class YtDlpEngine:
             tracks=[track],
         )
 
+    def build_output_dir(self, task: DownloadTask) -> Path:
+        base_dir = Path(task.output_dir or (Path.home() / "Music" / "Chomrieng"))
+        if task.playlist_title and task.playlist_subfolder:
+            base_dir = base_dir / sanitize_filename(task.playlist_title)
+        base_dir.mkdir(parents=True, exist_ok=True)
+        return base_dir
+
+    def build_output_stem(self, task: DownloadTask) -> str:
+        artist = (task.track.artist or "").strip()
+        title = (task.track.title or "track").strip()
+        raw_name = f"{artist} - {title}" if artist and artist.lower() not in title.lower() else title
+        if task.playlist_title and task.number_playlist_tracks and task.playlist_index > 0:
+            raw_name = f"{task.playlist_index:02d} - {raw_name}"
+        return sanitize_filename(raw_name)
+
     def download_track(
         self,
         task: DownloadTask,
         cancel_event: threading.Event,
         on_progress: Callable[[float, str, str, bool], None],
-    ) -> tuple[str, int]:
-        out_dir = Path(task.output_dir or (Path.home() / "Music" / "Chomrieng"))
-        out_dir.mkdir(parents=True, exist_ok=True)
+    ) -> tuple[str, int, str]:
+        out_dir = self.build_output_dir(task)
         ffmpeg_loc = self.ffmpeg_dir or find_ffmpeg_dir()
         if not ffmpeg_loc:
             raise RuntimeError(
                 "FFmpeg was not found. Please reinstall the full Chomrieng DL bundle or install FFmpeg on PATH."
             )
 
-        # Normalize URL before passing to yt-dlp
         target_url = normalize_url(task.track.url) or task.track.url
         vid = extract_video_id(target_url)
         if vid:
             target_url = f"https://www.youtube.com/watch?v={vid}"
 
-        # Refresh runtimes in case user installed deno/node later
         js_runtimes = self.js_runtimes or find_js_runtimes()
 
         strategies: list[dict] = [
@@ -329,14 +436,12 @@ class YtDlpEngine:
                 "crop": task.crop_thumbnail_square,
             },
             {
-                # Reliable fallback when JS challenge or 403 hits web formats
                 "format": "bestaudio[ext=m4a]/bestaudio/18/best",
                 "extractor_args": {"youtube": {"player_client": ["android_vr"]}},
                 "use_thumb": task.embed_thumbnail and task.format.supports_thumbnail_embed,
                 "crop": False,
             },
             {
-                # Final safety fallback without thumbnail embedding
                 "format": "bestaudio/18/best",
                 "extractor_args": {"youtube": {"player_client": ["android_vr"]}},
                 "use_thumb": False,
@@ -349,7 +454,7 @@ class YtDlpEngine:
             if cancel_event.is_set():
                 raise DownloadCancelled("Download cancelled by user")
             try:
-                return self._run_download_attempt(
+                out_path, size_bytes = self._run_download_attempt(
                     target_url=target_url,
                     task=task,
                     out_dir=out_dir,
@@ -362,6 +467,15 @@ class YtDlpEngine:
                     cancel_event=cancel_event,
                     on_progress=on_progress,
                 )
+                lyrics_path = ""
+                if task.fetch_lyrics and not cancel_event.is_set():
+                    lyrics_path = save_lrc_for_audio(
+                        out_path,
+                        task.track.title,
+                        task.track.artist,
+                        task.track.duration_sec,
+                    )
+                return out_path, size_bytes, lyrics_path
             except DownloadCancelled:
                 raise
             except Exception as exc:
@@ -460,6 +574,7 @@ class YtDlpEngine:
                 ydl_opts["js_runtimes"] = js_runtimes
             if extractor_args:
                 ydl_opts["extractor_args"] = extractor_args
+            apply_cookie_opts(ydl_opts, task.cookies_file, task.cookies_browser)
 
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([target_url])
@@ -479,11 +594,19 @@ class YtDlpEngine:
 
             source = max(candidates, key=lambda p: p.stat().st_size)
 
-            artist = (task.track.artist or "").strip()
-            title = (task.track.title or "track").strip()
-            raw_name = f"{artist} - {title}" if artist and artist.lower() not in title.lower() else title
+            if task.embed_metadata:
+                apply_custom_metadata(
+                    source,
+                    task.format,
+                    title=task.track.title,
+                    artist=task.track.artist,
+                    album=task.track.album or task.playlist_title,
+                    track_number=task.playlist_index,
+                )
+
+            stem = self.build_output_stem(task)
             with _DEST_LOCK:
-                dest = _unique_destination(out_dir, sanitize_filename(raw_name), task.format.value)
+                dest = _unique_destination(out_dir, stem, task.format.value)
                 shutil.move(str(source), str(dest))
             return str(dest), dest.stat().st_size
         finally:

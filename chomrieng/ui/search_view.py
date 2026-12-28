@@ -25,6 +25,7 @@ class SearchView(QWidget):
     filter_changed = Signal(object)
     track_clicked = Signal(object)
     clipboard_empty = Signal()
+    history_cleared = Signal()
 
     def __init__(self, image_cache: ImageCache, strings: AppStrings) -> None:
         super().__init__()
@@ -32,9 +33,9 @@ class SearchView(QWidget):
         self._strings = strings
         self._filter = SearchFilter.SONGS
         self._results: list[TrackItem] = []
-        self._suggestions: list[str] = []
+        self._history: list[str] = []
+        self._existing_ids: set[str] = set()
         self._loading = False
-        self._loading_playlist = False
         self._has_searched = False
         self._error = ""
 
@@ -51,7 +52,6 @@ class SearchView(QWidget):
         self.page_title.setObjectName("PageTitle")
         root.addWidget(self.page_title)
 
-        # Search input row
         bar = QHBoxLayout()
         bar.setSpacing(8)
         self.search_input = QLineEdit()
@@ -76,7 +76,6 @@ class SearchView(QWidget):
         bar.addWidget(self.search_btn)
         root.addLayout(bar)
 
-        # Live suggestions dropdown
         self.suggestions_box = QFrame()
         self.suggestions_box.setObjectName("SuggestionsBox")
         self.suggestions_layout = QVBoxLayout(self.suggestions_box)
@@ -85,7 +84,6 @@ class SearchView(QWidget):
         self.suggestions_box.setVisible(False)
         root.addWidget(self.suggestions_box)
 
-        # Filter chips
         chips = QHBoxLayout()
         chips.setSpacing(8)
         self.songs_chip = QPushButton()
@@ -103,13 +101,11 @@ class SearchView(QWidget):
         chips.addStretch(1)
         root.addLayout(chips)
 
-        # Status label
         self.status_lbl = QLabel()
         self.status_lbl.setObjectName("MutedText")
         self.status_lbl.setVisible(False)
         root.addWidget(self.status_lbl)
 
-        # Results scroll area
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.list_container = QWidget()
@@ -132,6 +128,16 @@ class SearchView(QWidget):
         self.playlists_chip.setText(strings.filter_playlists)
         self._render_results()
 
+    def set_history(self, history: list[str]) -> None:
+        self._history = list(history)
+        if not self._has_searched and not self._results:
+            self._render_results()
+
+    def set_existing_ids(self, ids: set[str]) -> None:
+        self._existing_ids = set(ids)
+        if self._results:
+            self._render_results()
+
     def set_query_text(self, text: str) -> None:
         self.search_input.blockSignals(True)
         self.search_input.setText(text)
@@ -139,7 +145,6 @@ class SearchView(QWidget):
         self.clear_btn.setVisible(bool(text))
 
     def set_suggestions(self, items: list[str]) -> None:
-        self._suggestions = items
         while self.suggestions_layout.count():
             child = self.suggestions_layout.takeAt(0)
             if child.widget():
@@ -153,7 +158,6 @@ class SearchView(QWidget):
 
     def set_loading(self, loading: bool, playlist: bool = False) -> None:
         self._loading = loading
-        self._loading_playlist = playlist
         if loading:
             self.set_suggestions([])
             self.status_lbl.setText(
@@ -248,11 +252,33 @@ class SearchView(QWidget):
             self.list_layout.addStretch(1)
             return
 
-        # Empty welcome + quick tips
+        if self._history:
+            hist_card = QFrame()
+            hist_card.setObjectName("Card")
+            hl = QVBoxLayout(hist_card)
+            hl.setContentsMargins(16, 12, 16, 12)
+            hl.setSpacing(8)
+            hdr = QHBoxLayout()
+            ht = QLabel(s.search_history_title)
+            ht.setObjectName("SectionTitle")
+            hdr.addWidget(ht)
+            hdr.addStretch(1)
+            clr = QPushButton(s.clear_history)
+            clr.setObjectName("SecondaryBtn")
+            clr.clicked.connect(self.history_cleared.emit)
+            hdr.addWidget(clr)
+            hl.addLayout(hdr)
+            for term in self._history[:8]:
+                btn = QPushButton(f"↺  {term}")
+                btn.setObjectName("SuggestionBtn")
+                btn.clicked.connect(lambda _=False, t=term: self._pick_suggestion(t))
+                hl.addWidget(btn)
+            self.list_layout.addWidget(hist_card)
+
         welcome = QFrame()
         welcome.setObjectName("Card")
         wl = QVBoxLayout(welcome)
-        wl.setContentsMargins(24, 28, 24, 28)
+        wl.setContentsMargins(24, 24, 24, 24)
         wl.setSpacing(8)
         wt = QLabel(s.search_empty_title)
         wt.setStyleSheet("font-size: 17px; font-weight: 700;")
@@ -268,8 +294,8 @@ class SearchView(QWidget):
         tips = QFrame()
         tips.setObjectName("Card")
         tl = QVBoxLayout(tips)
-        tl.setContentsMargins(20, 16, 20, 16)
-        tl.setSpacing(8)
+        tl.setContentsMargins(20, 14, 20, 14)
+        tl.setSpacing(6)
         tt = QLabel(s.quick_tips_title)
         tt.setObjectName("SectionTitle")
         tl.addWidget(tt)
@@ -311,13 +337,17 @@ class SearchView(QWidget):
         sub_lbl.setObjectName("MutedText")
         meta.addWidget(sub_lbl)
 
+        badges = QHBoxLayout()
         if item.is_playlist:
-            badge_row = QHBoxLayout()
             badge = QLabel("PLAYLIST")
             badge.setObjectName("BadgeAmber")
-            badge_row.addWidget(badge)
-            badge_row.addStretch(1)
-            meta.addLayout(badge_row)
+            badges.addWidget(badge)
+        if not item.is_playlist and item.id in self._existing_ids:
+            dup = QLabel(self._strings.already_downloaded)
+            dup.setObjectName("BadgeMint")
+            badges.addWidget(dup)
+        badges.addStretch(1)
+        meta.addLayout(badges)
 
         row.addLayout(meta, 1)
 
