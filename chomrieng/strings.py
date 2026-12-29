@@ -190,6 +190,24 @@ class AppStrings:
     tool_compress: str
     tool_gif: str
     tool_done: str
+    # v3.0.0 Phase 3-5 strings
+    referer_label: str
+    user_agent_label: str
+    sponsorblock_label: str
+    site_subfolder_label: str
+    impersonate_label: str
+    gallery_dl_label: str
+    ytdlp_channel_label: str
+    bridge_title: str
+    bridge_enable_label: str
+    bridge_token_label: str
+    copy_token_btn: str
+    token_copied: str
+    open_ext_folder_btn: str
+    refresh_link_btn: str
+    refresh_link_title: str
+    refresh_link_hint: str
+    speed_graph_label: str
 
 
 KHMER = AppStrings(
@@ -291,7 +309,7 @@ KHMER = AppStrings(
     ffmpeg_missing="រកមិនឃើញ",
     deno_ready="រួចរាល់",
     deno_missing="រកមិនឃើញ",
-    version_label="KHUN Download Manager v2.0.0",
+    version_label="KHUN Download Manager v3.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC រក្សាគុណភាពដើមដោយស្វ័យប្រវត្តិ",
     playlist_title="បទក្នុង Playlist",
@@ -374,6 +392,23 @@ KHMER = AppStrings(
     tool_compress="បង្រួម 720p MP4",
     tool_gif="បង្កើត GIF",
     tool_done="ដំណើរការ FFmpeg រួចរាល់",
+    referer_label="Referer URL (ជំនួយកុំឲ្យ 403)",
+    user_agent_label="User-Agent (ជម្រើស)",
+    sponsorblock_label="SponsorBlock — កាត់ពាណិជ្ជកម្ម YouTube ស្វ័យប្រវត្តិ",
+    site_subfolder_label="បំបែកថតរងតាមវេបសាយ (Videos/KHUN/TikTok, YouTube...)",
+    impersonate_label="TLS Impersonation (curl_cffi — បន្លំ Chrome)",
+    gallery_dl_label="ប្រើ gallery-dl ជំនួយពេល yt-dlp រកមិនឃើញ",
+    ytdlp_channel_label="Channel អាប់ដេត yt-dlp",
+    bridge_title="KHUN Browser Extension Bridge (127.0.0.1)",
+    bridge_enable_label="បើក Localhost Bridge សម្រាប់ Chrome/Edge/Firefox Extension",
+    bridge_token_label="Bridge Token",
+    copy_token_btn="Copy Token",
+    token_copied="បានចម្លង Bridge Token",
+    open_ext_folder_btn="បើកថត Extension",
+    refresh_link_btn="Refresh Link",
+    refresh_link_title="ប្ដូរ Link ថ្មី (រក្សាភាគរយទាញយក)",
+    refresh_link_hint="បិទភ្ជាប់ Link ថ្មីដែលមិនទាន់ផុតកំណត់៖",
+    speed_graph_label="ល្បឿនទាញយកផ្ទាល់",
 )
 
 
@@ -476,7 +511,7 @@ ENGLISH = AppStrings(
     ffmpeg_missing="Not found",
     deno_ready="Ready",
     deno_missing="Not found",
-    version_label="KHUN Download Manager v2.0.0",
+    version_label="KHUN Download Manager v3.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC keeps original lossless quality automatically",
     playlist_title="Playlist Items",
@@ -559,6 +594,23 @@ ENGLISH = AppStrings(
     tool_compress="Compress 720p MP4",
     tool_gif="Export GIF",
     tool_done="FFmpeg task completed",
+    referer_label="Referer URL (anti-403)",
+    user_agent_label="User-Agent (optional)",
+    sponsorblock_label="SponsorBlock — Auto-skip YouTube sponsors",
+    site_subfolder_label="Auto-sort Videos by Website (Videos/KHUN/TikTok, YouTube...)",
+    impersonate_label="TLS Impersonation (curl_cffi — Chrome fingerprint)",
+    gallery_dl_label="Fallback to gallery-dl when yt-dlp fails",
+    ytdlp_channel_label="yt-dlp Update Channel",
+    bridge_title="KHUN Browser Extension Bridge (127.0.0.1)",
+    bridge_enable_label="Enable Localhost Bridge for Chrome/Edge/Firefox Extension",
+    bridge_token_label="Bridge Token",
+    copy_token_btn="Copy Token",
+    token_copied="Bridge token copied to clipboard",
+    open_ext_folder_btn="Open Extension Folder",
+    refresh_link_btn="Refresh Link",
+    refresh_link_title="Refresh Expired Link (Keep Resume Progress)",
+    refresh_link_hint="Paste a fresh non-expired download URL below:",
+    speed_graph_label="Live Speed",
 )
 
 

@@ -36,10 +36,38 @@ def _filename_from_headers(url: str, headers) -> str:
     return f"download_{int(time.time())}.bin"
 
 
-def probe_direct_url(url: str, proxy_url: str = "", timeout: int = 12) -> tuple[str, int, bool]:
+def _build_headers(
+    base: dict[str, str] | None = None,
+    referer: str = "",
+    user_agent: str = "",
+    origin: str = "",
+    cookie_header: str = "",
+) -> dict[str, str]:
+    headers: dict[str, str] = {"User-Agent": user_agent.strip() or _UA}
+    if referer and referer.strip():
+        headers["Referer"] = referer.strip()
+    if origin and origin.strip():
+        headers["Origin"] = origin.strip()
+    if cookie_header and cookie_header.strip():
+        headers["Cookie"] = cookie_header.strip()
+    if base:
+        headers.update(base)
+    return headers
+
+
+def probe_direct_url(
+    url: str,
+    proxy_url: str = "",
+    timeout: int = 12,
+    referer: str = "",
+    user_agent: str = "",
+    origin: str = "",
+    cookie_header: str = "",
+) -> tuple[str, int, bool]:
     """Return (filename, total_bytes, supports_range) via HEAD/GET probe."""
     opener = _build_opener(proxy_url)
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": _UA})
+    hdrs = _build_headers(referer=referer, user_agent=user_agent, origin=origin, cookie_header=cookie_header)
+    req = urllib.request.Request(url, method="HEAD", headers=hdrs)
     try:
         with opener.open(req, timeout=timeout) as resp:
             name = _filename_from_headers(url, resp.headers)
@@ -51,7 +79,14 @@ def probe_direct_url(url: str, proxy_url: str = "", timeout: int = 12) -> tuple[
         pass
 
     # Fallback: GET first byte
-    req = urllib.request.Request(url, method="GET", headers={"User-Agent": _UA, "Range": "bytes=0-0"})
+    get_hdrs = _build_headers(
+        {"Range": "bytes=0-0"},
+        referer=referer,
+        user_agent=user_agent,
+        origin=origin,
+        cookie_header=cookie_header,
+    )
+    req = urllib.request.Request(url, method="GET", headers=get_hdrs)
     with opener.open(req, timeout=timeout) as resp:
         name = _filename_from_headers(url, resp.headers)
         cr = resp.headers.get("Content-Range") or ""
@@ -102,25 +137,37 @@ def download_direct_file(
     preferred_name: str = "",
     proxy_url: str = "",
     rate_limit_bps: int | None = None,
+    referer: str = "",
+    user_agent: str = "",
+    origin: str = "",
+    cookie_header: str = "",
 ) -> tuple[str, int]:
-    """Download a direct HTTP/HTTPS file using segmented Range requests (4-8 threads) with pause/resume."""
+    """Download a direct HTTP/HTTPS file using segmented Range requests (1-8 threads) with pause/resume."""
     folder = Path(output_dir)
     folder.mkdir(parents=True, exist_ok=True)
     conns = max(1, min(8, int(connections or 4)))
 
-    probed_name, total_bytes, supports_range = probe_direct_url(url, proxy_url=proxy_url)
+    probed_name, total_bytes, supports_range = probe_direct_url(
+        url,
+        proxy_url=proxy_url,
+        referer=referer,
+        user_agent=user_agent,
+        origin=origin,
+        cookie_header=cookie_header,
+    )
     fname = preferred_name.strip() or probed_name
     dest = _unique_path(folder, fname)
-    # Deterministic temp name based on URL + preferred name so pause/resume reuses chunks
+    # Deterministic temp name based on preferred/probed name so pause/resume & link refresh reuse chunks
     safe_key = sanitize_filename(Path(fname).stem)[:60]
     meta_path = folder / f".{safe_key}.khunmeta"
 
     if meta_path.is_file():
         try:
             saved = json.loads(meta_path.read_text(encoding="utf-8"))
-            if saved.get("url") == url and saved.get("dest"):
+            saved_total = int(saved.get("total_bytes") or 0)
+            if saved.get("dest") and (saved.get("url") == url or (saved_total > 0 and saved_total == total_bytes)):
                 dest = Path(saved["dest"])
-                total_bytes = int(saved.get("total_bytes") or total_bytes)
+                total_bytes = saved_total or total_bytes
         except Exception:
             pass
 
@@ -165,10 +212,14 @@ def download_direct_file(
             if cur > end:
                 return
             opener = _build_opener(proxy_url)
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": _UA, "Range": f"bytes={cur}-{end}"},
+            seg_hdrs = _build_headers(
+                {"Range": f"bytes={cur}-{end}"},
+                referer=referer,
+                user_agent=user_agent,
+                origin=origin,
+                cookie_header=cookie_header,
             )
+            req = urllib.request.Request(url, headers=seg_hdrs)
             mode = "ab" if part.is_file() else "wb"
             with opener.open(req, timeout=25) as resp, open(part, mode) as fh:
                 while True:
@@ -211,9 +262,8 @@ def download_direct_file(
     part = folder / f".{safe_key}.khunpart"
     existing = part.stat().st_size if part.is_file() and supports_range else 0
     downloaded_total = existing
-    headers = {"User-Agent": _UA}
-    if existing > 0:
-        headers["Range"] = f"bytes={existing}-"
+    extra = {"Range": f"bytes={existing}-"} if existing > 0 else None
+    headers = _build_headers(extra, referer=referer, user_agent=user_agent, origin=origin, cookie_header=cookie_header)
     opener = _build_opener(proxy_url)
     req = urllib.request.Request(url, headers=headers)
     mode = "ab" if existing > 0 else "wb"

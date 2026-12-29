@@ -13,15 +13,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..models import DownloadStatus, DownloadTask, format_file_size
+from ..models import DownloadStatus, DownloadTask, format_file_size, parse_speed_limit_bytes
 from ..strings import AppStrings
-from .widgets import ArtworkLabel, ImageCache
+from .widgets import ArtworkLabel, ImageCache, SpeedGraphWidget
 
 
 class QueueView(QWidget):
     cancel_clicked = Signal(str)
     pause_clicked = Signal(str)
     resume_clicked = Signal(str)
+    refresh_link_clicked = Signal(str)
     retry_clicked = Signal(str)
     retry_all_clicked = Signal()
     remove_clicked = Signal(str)
@@ -75,6 +76,10 @@ class QueueView(QWidget):
         self.clear_btn.setVisible(False)
         header.addWidget(self.clear_btn)
         root.addLayout(header)
+
+        self.speed_graph = SpeedGraphWidget()
+        self.speed_graph.setVisible(False)
+        root.addWidget(self.speed_graph)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -136,6 +141,19 @@ class QueueView(QWidget):
         has_failed = any(t.status == DownloadStatus.FAILED for t in self._tasks)
         self.clear_btn.setVisible(has_done)
         self.retry_all_btn.setVisible(has_failed)
+        total_bps = 0.0
+        any_downloading = False
+        for t in self._tasks:
+            if t.status == DownloadStatus.DOWNLOADING:
+                any_downloading = True
+                bps = parse_speed_limit_bytes(t.speed)
+                if bps:
+                    total_bps += bps
+        if any_downloading:
+            self.speed_graph.push_sample(total_bps, label=self._strings.speed_graph_label)
+            self.speed_graph.setVisible(True)
+        elif not self.speed_graph.has_active_data():
+            self.speed_graph.setVisible(False)
         self._update_active_badge()
         self._render()
 
@@ -228,19 +246,27 @@ class QueueView(QWidget):
             res_btn = QPushButton(s.resume_btn)
             res_btn.setObjectName("PrimaryBtn")
             res_btn.clicked.connect(lambda _=False, tid=task.task_id: self.resume_clicked.emit(tid))
+            rf_btn = QPushButton(s.refresh_link_btn)
+            rf_btn.setObjectName("SecondaryBtn")
+            rf_btn.clicked.connect(lambda _=False, tid=task.task_id: self.refresh_link_clicked.emit(tid))
             rm_btn = QPushButton(s.remove)
             rm_btn.setObjectName("SecondaryBtn")
             rm_btn.clicked.connect(lambda _=False, tid=task.task_id: self.remove_clicked.emit(tid))
             row.addWidget(res_btn)
+            row.addWidget(rf_btn)
             row.addWidget(rm_btn)
         elif task.status in (DownloadStatus.FAILED, DownloadStatus.CANCELLED):
             r_btn = QPushButton(s.retry)
             r_btn.setObjectName("PrimaryBtn")
             r_btn.clicked.connect(lambda _=False, tid=task.task_id: self.retry_clicked.emit(tid))
+            rf_btn = QPushButton(s.refresh_link_btn)
+            rf_btn.setObjectName("SecondaryBtn")
+            rf_btn.clicked.connect(lambda _=False, tid=task.task_id: self.refresh_link_clicked.emit(tid))
             rm_btn = QPushButton(s.remove)
             rm_btn.setObjectName("SecondaryBtn")
             rm_btn.clicked.connect(lambda _=False, tid=task.task_id: self.remove_clicked.emit(tid))
             row.addWidget(r_btn)
+            row.addWidget(rf_btn)
             row.addWidget(rm_btn)
         elif task.status == DownloadStatus.COMPLETED:
             done_lbl = QLabel("✓")

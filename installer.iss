@@ -1,13 +1,13 @@
 ; Inno Setup script for KHUN Download Manager (Windows 10/11 x64)
 [Setup]
 AppName=KHUN Download Manager
-AppVersion=2.0.0
+AppVersion=3.0.0
 AppPublisher=KHUN
 AppPublisherURL=https://github.com/phenpenh/chomrieng-dl-desktop
 DefaultDirName={autopf}\KHUNDownloadManager
 DefaultGroupName=KHUN Download Manager
 OutputDir=installer_out
-OutputBaseFilename=KHUN-Download-Manager-Setup-v2.0.0
+OutputBaseFilename=KHUN-Download-Manager-Setup-v3.0.0
 SetupIconFile=assets\icon.ico
 UninstallDisplayIcon={app}\KHUNDownloadManager.exe
 Compression=lzma2

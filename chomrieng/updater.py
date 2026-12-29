@@ -69,11 +69,11 @@ def check_for_updates(current_version: str = APP_VERSION, repo: str = GITHUB_REP
 
 def download_installer(
     url: str,
-    filename: str = "ChomriengDL-Setup.exe",
+    filename: str = "KHUN-Download-Manager-Setup.exe",
     on_progress: Callable[[float], None] | None = None,
 ) -> Path:
     """Download Setup.exe installer to a temp directory and return its local path."""
-    dest = Path(tempfile.gettempdir()) / (filename or "ChomriengDL-Setup.exe")
+    dest = Path(tempfile.gettempdir()) / (filename or "KHUN-Download-Manager-Setup.exe")
     with requests.get(url, stream=True, timeout=60) as resp:
         resp.raise_for_status()
         total = int(resp.headers.get("content-length") or 0)

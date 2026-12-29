@@ -183,6 +183,10 @@ class TrackItem:
     track_count: int = 0
     site_name: str = ""
     is_direct_file: bool = False
+    referer: str = ""
+    user_agent: str = ""
+    cookie_header: str = ""
+    origin: str = ""
 
 
 @dataclass
@@ -248,6 +252,14 @@ class DownloadTask:
     custom_ytdlp_args: str = ""
     trim_start: str = ""
     trim_end: str = ""
+    referer: str = ""
+    user_agent: str = ""
+    cookie_header: str = ""
+    origin: str = ""
+    sponsorblock_remove: bool = False
+    use_impersonate: bool = True
+    site_subfolder: bool = True
+    gallery_dl_fallback: bool = True
     task_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     status: DownloadStatus = DownloadStatus.QUEUED
     progress: float = 0.0
@@ -380,6 +392,40 @@ def clamp_connections(value: object, default: int = 4) -> int:
     return max(1, min(8, n))
 
 
+def site_subfolder_for_url(url: str, site_name: str = "") -> str:
+    import urllib.parse
+
+    hint = f"{site_name} {url}".lower()
+    mapping = (
+        ("youtube", "YouTube"),
+        ("youtu.be", "YouTube"),
+        ("tiktok", "TikTok"),
+        ("facebook", "Facebook"),
+        ("fb.watch", "Facebook"),
+        ("instagram", "Instagram"),
+        ("twitter", "X-Twitter"),
+        ("x.com", "X-Twitter"),
+        ("vimeo", "Vimeo"),
+        ("bilibili", "Bilibili"),
+        ("reddit", "Reddit"),
+        ("dailymotion", "Dailymotion"),
+        ("twitch", "Twitch"),
+        ("soundcloud", "SoundCloud"),
+    )
+    for key, label in mapping:
+        if key in hint:
+            return label
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        if host:
+            return sanitize_filename(host.split(".")[0].title())
+    except Exception:
+        pass
+    return ""
+
+
 @dataclass
 class AppSettings:
     default_format: AudioFormat = AudioFormat.MP3
@@ -400,11 +446,19 @@ class AppSettings:
     normalize_audio: bool = False
     filename_template: str = "{artist} - {title}"
     playlist_subfolder: bool = True
+    site_subfolder_rules: bool = True
     number_playlist_tracks: bool = True
     skip_duplicates: bool = True
     export_m3u8: bool = True
     clipboard_watch: bool = True
     close_to_tray: bool = True
+    sponsorblock_enabled: bool = False
+    impersonate_enabled: bool = True
+    gallery_dl_fallback: bool = True
+    ytdlp_channel: str = "stable"
+    browser_bridge_enabled: bool = True
+    browser_bridge_port: int = 17890
+    bridge_token: str = ""
     cookies_file: str = ""
     cookies_browser: str = ""
     speed_limit: str = ""
@@ -440,11 +494,19 @@ class AppSettings:
             "normalize_audio": self.normalize_audio,
             "filename_template": self.filename_template,
             "playlist_subfolder": self.playlist_subfolder,
+            "site_subfolder_rules": self.site_subfolder_rules,
             "number_playlist_tracks": self.number_playlist_tracks,
             "skip_duplicates": self.skip_duplicates,
             "export_m3u8": self.export_m3u8,
             "clipboard_watch": self.clipboard_watch,
             "close_to_tray": self.close_to_tray,
+            "sponsorblock_enabled": self.sponsorblock_enabled,
+            "impersonate_enabled": self.impersonate_enabled,
+            "gallery_dl_fallback": self.gallery_dl_fallback,
+            "ytdlp_channel": self.ytdlp_channel if self.ytdlp_channel in ("stable", "nightly") else "stable",
+            "browser_bridge_enabled": self.browser_bridge_enabled,
+            "browser_bridge_port": max(1024, min(65535, int(self.browser_bridge_port or 17890))),
+            "bridge_token": self.bridge_token,
             "cookies_file": self.cookies_file,
             "cookies_browser": self.cookies_browser,
             "speed_limit": self.speed_limit,
@@ -479,6 +541,16 @@ class AppSettings:
             else []
         )
 
+        ch = str(data.get("ytdlp_channel") or "stable").lower()
+        if ch not in ("stable", "nightly"):
+            ch = "stable"
+
+        try:
+            port = int(data.get("browser_bridge_port") or 17890)
+        except Exception:
+            port = 17890
+        port = max(1024, min(65535, port))
+
         return cls(
             default_format=safe_enum(AudioFormat, data.get("default_format"), AudioFormat.MP3),
             default_quality=safe_enum(AudioQuality, data.get("default_quality"), AudioQuality.KBPS_320),
@@ -498,11 +570,19 @@ class AppSettings:
             normalize_audio=bool(data.get("normalize_audio", False)),
             filename_template=str(data.get("filename_template") or "{artist} - {title}"),
             playlist_subfolder=bool(data.get("playlist_subfolder", True)),
+            site_subfolder_rules=bool(data.get("site_subfolder_rules", True)),
             number_playlist_tracks=bool(data.get("number_playlist_tracks", True)),
             skip_duplicates=bool(data.get("skip_duplicates", True)),
             export_m3u8=bool(data.get("export_m3u8", True)),
             clipboard_watch=bool(data.get("clipboard_watch", True)),
             close_to_tray=bool(data.get("close_to_tray", True)),
+            sponsorblock_enabled=bool(data.get("sponsorblock_enabled", False)),
+            impersonate_enabled=bool(data.get("impersonate_enabled", True)),
+            gallery_dl_fallback=bool(data.get("gallery_dl_fallback", True)),
+            ytdlp_channel=ch,
+            browser_bridge_enabled=bool(data.get("browser_bridge_enabled", True)),
+            browser_bridge_port=port,
+            bridge_token=str(data.get("bridge_token") or ""),
             cookies_file=str(data.get("cookies_file", "")),
             cookies_browser=str(data.get("cookies_browser", "")),
             speed_limit=str(data.get("speed_limit", "")),

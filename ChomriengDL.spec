@@ -5,6 +5,7 @@ from PyInstaller.utils.hooks import collect_all
 project_root = Path(SPECPATH)
 datas = [
     (str(project_root / "assets"), "assets"),
+    (str(project_root / "browser_extension"), "browser_extension"),
 ]
 binaries = []
 hiddenimports = [
@@ -20,7 +21,7 @@ hiddenimports = [
     "qrcode",
 ]
 
-for pkg in ("yt_dlp_ejs",):
+for pkg in ("yt_dlp_ejs", "curl_cffi", "gallery_dl"):
     try:
         pkg_datas, pkg_bins, pkg_hidden = collect_all(pkg)
         datas += pkg_datas

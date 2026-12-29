@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_NAME, APP_VERSION
+from ..bridge import BrowserBridgeServer
 from ..engine import (
     DownloadCancelled,
     YtDlpEngine,
@@ -82,6 +83,7 @@ from .widgets import (
     MediaToolsDialog,
     MiniPlayerBar,
     PlaylistDialog,
+    RefreshLinkDialog,
     TrimDialog,
     WifiShareDialog,
 )
@@ -99,6 +101,7 @@ class _WorkerSignals(QObject):
     installer_downloaded = Signal(str, str, str)
     trim_done = Signal(str, str)
     tool_done = Signal(str, str)
+    bridge_download_received = Signal(dict)
 
 
 class _FuncTask(QRunnable):
@@ -136,6 +139,17 @@ class MainWindow(QMainWindow):
         self._sched_timer.timeout.connect(self._check_schedule)
         self._sched_timer.start(30_000)
         self.wifi_server = WifiShareServer(lambda: list(self.library))
+        self.signals = _WorkerSignals()
+        self.bridge_server = BrowserBridgeServer(
+            port=self.settings.browser_bridge_port,
+            token=self.settings.bridge_token,
+            on_download=lambda payload: self.signals.bridge_download_received.emit(payload),
+        )
+        if not self.settings.bridge_token:
+            self.settings.bridge_token = self.bridge_server.token
+            self.storage.save_settings(self.settings)
+        if self.settings.browser_bridge_enabled:
+            self.bridge_server.start()
 
         self.search_client = YouTubeMusicSearchClient()
         self.search_client.warm_up()
@@ -143,7 +157,6 @@ class MainWindow(QMainWindow):
         self.pool = QThreadPool.globalInstance()
         if self.pool.maxThreadCount() < 8:
             self.pool.setMaxThreadCount(8)
-        self.signals = _WorkerSignals()
         self.image_cache = ImageCache()
 
         self.setWindowTitle(f"{get_strings(self.settings.language).app_title} — {APP_NAME}")
@@ -352,6 +365,7 @@ class MainWindow(QMainWindow):
             self.hide()
             return
         self.wifi_server.stop()
+        self.bridge_server.stop()
         super().closeEvent(event)
 
     # ---------- Drag & Drop ----------
@@ -411,6 +425,7 @@ class MainWindow(QMainWindow):
         self.queue_view.cancel_clicked.connect(self._cancel_task)
         self.queue_view.pause_clicked.connect(self._pause_task)
         self.queue_view.resume_clicked.connect(self._resume_task)
+        self.queue_view.refresh_link_clicked.connect(self._refresh_task_link)
         self.queue_view.retry_clicked.connect(self._retry_task)
         self.queue_view.retry_all_clicked.connect(self._retry_all_failed)
         self.queue_view.remove_clicked.connect(self._remove_task)
@@ -431,6 +446,8 @@ class MainWindow(QMainWindow):
         self.settings_view.check_updates_clicked.connect(self._check_updates)
         self.settings_view.export_backup_clicked.connect(self._export_backup)
         self.settings_view.import_backup_clicked.connect(self._import_backup)
+        self.settings_view.copy_bridge_token_clicked.connect(self._copy_bridge_token)
+        self.settings_view.open_ext_folder_clicked.connect(self._open_extension_folder)
 
         self.mini_player.toggle_play.connect(self._toggle_play)
         self.mini_player.prev_clicked.connect(self._play_prev)
@@ -448,6 +465,7 @@ class MainWindow(QMainWindow):
         self.signals.suggestions_done.connect(self._on_suggestions_done)
         self.signals.resolve_done.connect(self._on_resolve_done)
         self.signals.formats_inspected.connect(self._on_formats_inspected)
+        self.signals.bridge_download_received.connect(self._on_bridge_download)
         self.signals.download_progress.connect(self._on_download_progress)
         self.signals.download_done.connect(self._on_download_done)
         self.signals.lyrics_loaded.connect(self._on_lyrics_loaded)
@@ -510,6 +528,10 @@ class MainWindow(QMainWindow):
         self.settings = updated
         self.storage.save_settings(updated)
         self.queue_view.set_concurrency(updated.max_concurrent_downloads)
+        if updated.browser_bridge_enabled and not self.bridge_server.is_running:
+            self.bridge_server.start()
+        elif not updated.browser_bridge_enabled and self.bridge_server.is_running:
+            self.bridge_server.stop()
         self._apply_theme()
         self._refresh_strings()
         self._ensure_worker()
@@ -725,7 +747,17 @@ class MainWindow(QMainWindow):
 
             def job() -> None:
                 try:
-                    opts = self.engine.inspect_formats(track.url, cookies_file=cf, cookies_browser=cb, proxy_url=px)
+                    opts = self.engine.inspect_formats(
+                        track.url,
+                        cookies_file=cf,
+                        cookies_browser=cb,
+                        proxy_url=px,
+                        referer=dlg.referer_edit.text().strip() or track.referer,
+                        user_agent=dlg.ua_edit.text().strip() or track.user_agent,
+                        origin=track.origin,
+                        cookie_header=track.cookie_header,
+                        use_impersonate=self.settings.impersonate_enabled,
+                    )
                     self.signals.formats_inspected.emit(opts, "")
                 except Exception as exc:
                     self.signals.formats_inspected.emit([], str(exc))
@@ -758,6 +790,10 @@ class MainWindow(QMainWindow):
                 is_playlist=False,
                 site_name=track.site_name,
                 is_direct_file=track.is_direct_file,
+                referer=v2.get("referer") or track.referer,
+                user_agent=v2.get("user_agent") or track.user_agent,
+                origin=track.origin,
+                cookie_header=track.cookie_header,
             )
             task = DownloadTask(
                 track=edited,
@@ -785,6 +821,14 @@ class MainWindow(QMainWindow):
                 custom_ytdlp_args=self.settings.custom_ytdlp_args,
                 trim_start=trim_start,
                 trim_end=trim_end,
+                referer=v2.get("referer") or track.referer,
+                user_agent=v2.get("user_agent") or track.user_agent,
+                origin=track.origin,
+                cookie_header=track.cookie_header,
+                sponsorblock_remove=bool(v2.get("sponsorblock_remove", self.settings.sponsorblock_enabled)),
+                use_impersonate=self.settings.impersonate_enabled,
+                site_subfolder=self.settings.site_subfolder_rules,
+                gallery_dl_fallback=self.settings.gallery_dl_fallback,
             )
             self.tasks.insert(0, task)
             self.queue_view.set_tasks(self.tasks)
@@ -992,6 +1036,112 @@ class MainWindow(QMainWindow):
             self.queue_view.set_tasks(self.tasks)
             self._refresh_strings()
             self._ensure_worker()
+
+    def _refresh_task_link(self, task_id: str) -> None:
+        task = next((t for t in self.tasks if t.task_id == task_id), None)
+        if task is None:
+            return
+        s = get_strings(self.settings.language)
+        dlg = RefreshLinkDialog(self, task.track.url, s)
+        if not dlg.exec():
+            return
+        new_url, new_ref = dlg.values()
+        if not new_url.lower().startswith(("http://", "https://")):
+            return
+        task.track.url = new_url
+        if new_ref:
+            task.referer = new_ref
+            task.track.referer = new_ref
+        self._paused_ids.discard(task_id)
+        task.status = DownloadStatus.QUEUED
+        task.error_message = ""
+        self.queue_view.set_tasks(self.tasks)
+        self._refresh_strings()
+        self._ensure_worker()
+
+    def _on_bridge_download(self, payload: dict) -> None:
+        import uuid
+
+        url = str(payload.get("url") or "").strip()
+        if not url.lower().startswith(("http://", "https://")):
+            return
+        mode_raw = str(payload.get("mode") or "video").lower()
+        mode = MediaMode.FILE if mode_raw == "file" else (MediaMode.AUDIO if mode_raw == "audio" else MediaMode.VIDEO)
+        title = str(payload.get("title") or Path(url.split("?")[0]).name or "Browser Media").strip()
+        referer = str(payload.get("referer") or "").strip()
+        user_agent = str(payload.get("user_agent") or "").strip()
+        origin = str(payload.get("origin") or "").strip()
+        cookies = str(payload.get("cookies") or "").strip()
+
+        target_dir = (
+            self.settings.video_output_dir
+            if mode == MediaMode.VIDEO
+            else (self.settings.downloads_output_dir if mode == MediaMode.FILE else self.settings.output_dir)
+        )
+        track = TrackItem(
+            id=f"ext_{uuid.uuid4().hex[:10]}",
+            title=title[:120],
+            artist="Browser Extension",
+            url=url,
+            site_name="Browser",
+            is_direct_file=(mode == MediaMode.FILE),
+            referer=referer,
+            user_agent=user_agent,
+            origin=origin,
+            cookie_header=cookies,
+        )
+        task = DownloadTask(
+            track=track,
+            format=self.settings.default_format,
+            quality=self.settings.default_quality,
+            media_mode=mode,
+            video_format=self.settings.default_video_format,
+            video_quality=self.settings.default_video_quality,
+            direct_connections=self.settings.direct_connections,
+            download_subtitles=self.settings.download_subtitles,
+            subtitle_lang=self.settings.subtitle_lang,
+            embed_subtitles=self.settings.embed_subtitles,
+            output_dir=target_dir,
+            cookies_file=self.settings.cookies_file,
+            cookies_browser=self.settings.cookies_browser,
+            speed_limit=self.settings.speed_limit,
+            proxy_url=self.settings.proxy_url,
+            referer=referer,
+            user_agent=user_agent,
+            origin=origin,
+            cookie_header=cookies,
+            sponsorblock_remove=self.settings.sponsorblock_enabled,
+            use_impersonate=self.settings.impersonate_enabled,
+            site_subfolder=self.settings.site_subfolder_rules,
+            gallery_dl_fallback=self.settings.gallery_dl_fallback,
+        )
+        self.tasks.insert(0, task)
+        self.queue_view.set_tasks(self.tasks)
+        self._refresh_strings()
+        s = get_strings(self.settings.language)
+        self._show_toast(s.added_toast.format(title=track.title))
+        self._restore_from_tray()
+        self._switch_tab(1)
+        self._ensure_worker()
+
+    def _copy_bridge_token(self) -> None:
+        tok = self.settings.bridge_token or self.bridge_server.token
+        QGuiApplication.clipboard().setText(tok)
+        self._show_toast(get_strings(self.settings.language).token_copied)
+
+    def _open_extension_folder(self) -> None:
+        import sys
+
+        if getattr(sys, "frozen", False):
+            ext_dir = Path(sys.executable).resolve().parent / "browser_extension"
+            if not ext_dir.is_dir():
+                ext_dir = Path(getattr(sys, "_MEIPASS", ".")) / "browser_extension"
+        else:
+            ext_dir = Path(__file__).resolve().parent.parent.parent / "browser_extension"
+        if ext_dir.is_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(ext_dir)))
+        else:
+            self._show_toast(f"Extension folder not found: {ext_dir}")
 
     def _check_schedule(self) -> None:
         sched = (self.settings.schedule_time or "").strip()
@@ -1290,7 +1440,7 @@ class MainWindow(QMainWindow):
             self.settings_view.set_update_status(f"{s.error_occurred}: {error}", busy=False)
             return
         if info.is_newer:
-            msg = s.update_available.format(ver=info.latest_version)
+            msg = s.update_available.format(version=info.latest_version)
             self.settings_view.set_update_status(msg, busy=False)
             if info.installer_url:
                 def dl_job() -> None:
@@ -1303,7 +1453,7 @@ class MainWindow(QMainWindow):
             else:
                 QDesktopServices.openUrl(QUrl(info.release_url))
         else:
-            self.settings_view.set_update_status(s.up_to_date.format(ver=info.current_version), busy=False)
+            self.settings_view.set_update_status(s.up_to_date, busy=False)
 
     def _on_installer_downloaded(self, path: str, version: str, error: str) -> None:
         s = get_strings(self.settings.language)

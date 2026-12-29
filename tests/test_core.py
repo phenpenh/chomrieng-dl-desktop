@@ -274,7 +274,7 @@ def test_khun_v2_rebrand_categories_and_direct_url_detection():
     from chomrieng.models import FileCategory, classify_file_category, is_direct_file_url
 
     assert APP_NAME == "KHUN Download Manager"
-    assert APP_VERSION == "2.0.0"
+    assert APP_VERSION == "3.0.0"
 
     assert is_direct_file_url("https://example.com/files/archive.zip")
     assert is_direct_file_url("https://cdn.example.org/videos/movie.mp4?token=1")
@@ -384,4 +384,79 @@ def test_direct_http_segmented_download(tmp_path: Path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_v3_site_subfolders_and_hls_parser():
+    from chomrieng.engine import parse_hls_variants_text
+    from chomrieng.models import site_subfolder_for_url
+
+    assert site_subfolder_for_url("https://www.tiktok.com/@u/video/123") == "TikTok"
+    assert site_subfolder_for_url("https://www.facebook.com/watch/?v=1") == "Facebook"
+    assert site_subfolder_for_url("https://youtu.be/j8PAl1NZfK4") == "YouTube"
+    assert site_subfolder_for_url("https://cdn.example.org/v.mp4") == "Cdn"
+
+    m3u8 = """#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
+360p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720
+720p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1920x1080
+1080p/index.m3u8
+"""
+    variants = parse_hls_variants_text(m3u8, base_url="https://stream.example.com/live/master.m3u8")
+    assert [v.height for v in variants] == [1080, 720, 360]
+    assert variants[0].format_id == "hls:https://stream.example.com/live/1080p/index.m3u8"
+
+
+def test_v3_bridge_server_auth_and_dispatch():
+    import requests
+    from chomrieng.bridge import BrowserBridgeServer
+
+    received = []
+    srv = BrowserBridgeServer(port=0, token="secret123", on_download=lambda p: received.append(p))
+    assert srv.start()
+    # Grab ephemeral assigned port
+    srv.port = srv._server.server_address[1]
+    try:
+        health = requests.get(f"{srv.base_url}/health", timeout=5)
+        assert health.status_code == 200
+        assert health.json()["version"] == "3.0.0"
+
+        unauth = requests.post(f"{srv.base_url}/add-download", json={"url": "https://example.com/v.mp4"}, timeout=5)
+        assert unauth.status_code == 401
+
+        ok = requests.post(
+            f"{srv.base_url}/add-download",
+            headers={"X-KHUN-Token": "secret123"},
+            json={"url": "https://example.com/v.mp4", "referer": "https://example.com/", "mode": "video"},
+            timeout=5,
+        )
+        assert ok.status_code == 200
+        assert ok.json()["ok"] is True
+        assert len(received) == 1
+        assert received[0]["referer"] == "https://example.com/"
+    finally:
+        srv.stop()
+
+
+def test_v3_settings_roundtrip(tmp_path: Path):
+    storage = Storage(base_dir=tmp_path)
+    s = AppSettings(
+        sponsorblock_enabled=True,
+        site_subfolder_rules=True,
+        impersonate_enabled=True,
+        gallery_dl_fallback=True,
+        ytdlp_channel="nightly",
+        browser_bridge_enabled=True,
+        browser_bridge_port=18999,
+        bridge_token="tok_abc",
+    )
+    storage.save_settings(s)
+    loaded = storage.load_settings()
+    assert loaded.sponsorblock_enabled is True
+    assert loaded.site_subfolder_rules is True
+    assert loaded.ytdlp_channel == "nightly"
+    assert loaded.browser_bridge_port == 18999
+    assert loaded.bridge_token == "tok_abc"
+
 

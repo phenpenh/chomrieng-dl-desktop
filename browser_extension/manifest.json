@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "KHUN Download Manager Companion",
+  "version": "3.0.0",
+  "description": "Detect videos, HLS/DASH streams, and files on any website and send them with cookies/referer directly to KHUN Download Manager Desktop.",
+  "permissions": ["webRequest", "cookies", "tabs", "storage", "activeTab"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "KHUN Download Manager"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

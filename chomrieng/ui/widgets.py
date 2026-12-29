@@ -277,7 +277,21 @@ class FormatDialog(QDialog):
         sub_row.addWidget(self.sub_lang_edit)
         sub_row.addWidget(self.cb_embed_subs)
         vg.addLayout(sub_row)
+
+        self.cb_sponsor = QCheckBox(strings.sponsorblock_label)
+        self.cb_sponsor.setChecked(settings.sponsorblock_enabled)
+        vg.addWidget(self.cb_sponsor)
         layout.addWidget(self.video_group)
+
+        # Optional custom HTTP headers (for anti-403 sites)
+        hdr_row = QHBoxLayout()
+        self.referer_edit = QLineEdit(track.referer)
+        self.referer_edit.setPlaceholderText(strings.referer_label)
+        self.ua_edit = QLineEdit(track.user_agent)
+        self.ua_edit.setPlaceholderText(strings.user_agent_label)
+        hdr_row.addWidget(self.referer_edit, 1)
+        hdr_row.addWidget(self.ua_edit, 1)
+        layout.addLayout(hdr_row)
 
         # Format / Quality row (Audio)
         self.audio_group = QWidget()
@@ -430,6 +444,9 @@ class FormatDialog(QDialog):
             "download_subtitles": self.cb_subs.isChecked(),
             "subtitle_lang": self.sub_lang_edit.text().strip() or "km,en",
             "embed_subtitles": self.cb_embed_subs.isChecked(),
+            "sponsorblock_remove": self.cb_sponsor.isChecked(),
+            "referer": self.referer_edit.text().strip(),
+            "user_agent": self.ua_edit.text().strip(),
         }
 
 
@@ -1006,4 +1023,118 @@ class MediaToolsDialog(QDialog):
             self.start_edit.text().strip(),
             self.end_edit.text().strip(),
         )
+
+
+class SpeedGraphWidget(QFrame):
+    """Real-time Electric Blue-Purple download speed sparkline graph."""
+
+    def __init__(self, max_points: int = 40) -> None:
+        super().__init__()
+        self.setObjectName("Card")
+        self.setFixedHeight(68)
+        self._max_points = max_points
+        self._samples: list[float] = []
+        self._label = "Live Speed"
+        self._current_text = ""
+
+    def has_active_data(self) -> bool:
+        return any(v > 0 for v in self._samples[-10:])
+
+    def push_sample(self, bytes_per_sec: float, label: str = "Live Speed") -> None:
+        self._label = label
+        val = max(0.0, float(bytes_per_sec or 0.0))
+        self._samples.append(val)
+        if len(self._samples) > self._max_points:
+            self._samples = self._samples[-self._max_points:]
+        if val >= 1024 * 1024:
+            self._current_text = f"{val / (1024 * 1024):.1f} MB/s"
+        elif val >= 1024:
+            self._current_text = f"{val / 1024:.0f} KB/s"
+        else:
+            self._current_text = f"{val:.0f} B/s" if val > 0 else "—"
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QLinearGradient, QPainter, QPainterPath, QPen
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w = self.width()
+        h = self.height()
+        pad_x, pad_top, pad_bot = 14.0, 22.0, 8.0
+
+        painter.setPen(QColor("#94A3B8"))
+        painter.drawText(int(pad_x), 16, f"{self._label}: {self._current_text}")
+
+        if len(self._samples) < 2:
+            painter.end()
+            return
+        max_v = max(max(self._samples), 1024.0)
+        usable_w = max(10.0, w - pad_x * 2)
+        usable_h = max(10.0, h - pad_top - pad_bot)
+
+        pts: list[QPointF] = []
+        n = len(self._samples)
+        for i, v in enumerate(self._samples):
+            x = pad_x + (usable_w * i) / max(1, n - 1)
+            y = pad_top + usable_h * (1.0 - min(1.0, v / max_v))
+            pts.append(QPointF(x, y))
+
+        line_path = QPainterPath(pts[0])
+        for pt in pts[1:]:
+            line_path.lineTo(pt)
+
+        fill_path = QPainterPath(line_path)
+        fill_path.lineTo(QPointF(pts[-1].x(), pad_top + usable_h))
+        fill_path.lineTo(QPointF(pts[0].x(), pad_top + usable_h))
+        fill_path.closeSubpath()
+
+        grad = QLinearGradient(0, pad_top, w, pad_top + usable_h)
+        grad.setColorAt(0.0, QColor(59, 130, 246, 95))
+        grad.setColorAt(1.0, QColor(124, 58, 237, 25))
+        painter.fillPath(fill_path, grad)
+
+        pen = QPen(QColor("#3B82F6"), 2.0)
+        painter.setPen(pen)
+        painter.drawPath(line_path)
+        painter.end()
+
+
+class RefreshLinkDialog(QDialog):
+    """Update an expired download URL while keeping existing resume segments."""
+
+    def __init__(self, parent: QWidget, current_url: str, strings: AppStrings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(strings.refresh_link_title)
+        self.setMinimumWidth(520)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(10)
+        hint = QLabel(strings.refresh_link_hint)
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.url_edit = QLineEdit(current_url)
+        self.url_edit.selectAll()
+        layout.addWidget(self.url_edit)
+        self.referer_edit = QLineEdit()
+        self.referer_edit.setPlaceholderText(strings.referer_label)
+        layout.addWidget(self.referer_edit)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        c_btn = QPushButton(strings.cancel)
+        c_btn.setObjectName("SecondaryBtn")
+        c_btn.clicked.connect(self.reject)
+        ok_btn = QPushButton(strings.resume_btn)
+        ok_btn.setObjectName("PrimaryBtn")
+        ok_btn.clicked.connect(self.accept)
+        btns.addWidget(c_btn)
+        btns.addWidget(ok_btn)
+        layout.addLayout(btns)
+
+    def values(self) -> tuple[str, str]:
+        return self.url_edit.text().strip(), self.referer_edit.text().strip()
+
 

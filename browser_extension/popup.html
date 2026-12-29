@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>KHUN Download Manager</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot" id="statusDot"></span>
+      <strong>KHUN Download Manager</strong>
+    </div>
+    <span class="ver">v3.0.0</span>
+  </header>
+
+  <section class="page-actions">
+    <button id="sendPageVideo" class="primary">⬇ Download Page Video</button>
+    <button id="sendPageAudio" class="secondary">♪ Audio</button>
+  </section>
+
+  <section class="list-wrap">
+    <h3>Detected Streams &amp; Files</h3>
+    <div id="mediaList" class="media-list"></div>
+  </section>
+
+  <details class="cfg">
+    <summary>Bridge Settings</summary>
+    <label>Port <input id="portInput" type="number" value="17890" /></label>
+    <label>Token (from Desktop Settings) <input id="tokenInput" type="text" placeholder="Paste bridge token..." /></label>
+    <button id="saveCfg" class="secondary small">Save</button>
+  </details>
+
+  <div id="toast" class="toast"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

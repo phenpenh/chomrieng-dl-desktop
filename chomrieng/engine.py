@@ -35,6 +35,7 @@ from .models import (
     parse_time_seconds,
     render_filename_template,
     sanitize_filename,
+    site_subfolder_for_url,
 )
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -216,6 +217,132 @@ def apply_cookie_opts(opts: dict, cookies_file: str = "", cookies_browser: str =
         opts["cookiesfrombrowser"] = (cookies_browser.lower().strip(),)
 
 
+def apply_header_opts(
+    opts: dict,
+    referer: str = "",
+    user_agent: str = "",
+    origin: str = "",
+    cookie_header: str = "",
+) -> None:
+    hdrs: dict[str, str] = dict(opts.get("http_headers") or {})
+    if referer and referer.strip():
+        hdrs["Referer"] = referer.strip()
+    if user_agent and user_agent.strip():
+        hdrs["User-Agent"] = user_agent.strip()
+    if origin and origin.strip():
+        hdrs["Origin"] = origin.strip()
+    if cookie_header and cookie_header.strip():
+        hdrs["Cookie"] = cookie_header.strip()
+    if hdrs:
+        opts["http_headers"] = hdrs
+
+
+def is_impersonate_available() -> bool:
+    try:
+        import curl_cffi  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def apply_impersonate_opts(opts: dict, enabled: bool = True) -> None:
+    if not enabled or not is_impersonate_available():
+        return
+    try:
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+        opts["impersonate"] = ImpersonateTarget.from_str("chrome")
+    except Exception:
+        pass
+
+
+def parse_hls_variants_text(text: str, base_url: str = "") -> list[FormatOption]:
+    """Parse an HLS master playlist (#EXT-X-STREAM-INF) into sorted FormatOption items."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    variants: list[FormatOption] = []
+    seen_heights: set[int] = set()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("#EXT-X-STREAM-INF:"):
+            attrs = line.split(":", 1)[1]
+            res_m = re.search(r"RESOLUTION=\s*(\d+)x(\d+)", attrs, re.IGNORECASE)
+            bw_m = re.search(r"BANDWIDTH=\s*(\d+)", attrs, re.IGNORECASE)
+            height = int(res_m.group(2)) if res_m else 0
+            bw = int(bw_m.group(1)) if bw_m else 0
+            next_url = ""
+            if i + 1 < len(lines) and not lines[i + 1].startswith("#"):
+                next_url = urllib.parse.urljoin(base_url, lines[i + 1]) if base_url else lines[i + 1]
+                i += 1
+            if height > 0 and height not in seen_heights and next_url:
+                seen_heights.add(height)
+                mbps = f" • {bw / 1_000_000:.1f} Mbps" if bw >= 100_000 else ""
+                variants.append(
+                    FormatOption(
+                        format_id=f"hls:{next_url}",
+                        label=f"{height}p (HLS M3U8){mbps}",
+                        ext="mp4",
+                        height=height,
+                        has_video=True,
+                        has_audio=True,
+                    )
+                )
+        i += 1
+    return sorted(variants, key=lambda v: v.height, reverse=True)
+
+
+def fetch_hls_variants(
+    m3u8_url: str,
+    referer: str = "",
+    user_agent: str = "",
+    origin: str = "",
+    cookie_header: str = "",
+    timeout: int = 10,
+) -> list[FormatOption]:
+    hdrs: dict[str, str] = {"User-Agent": user_agent.strip() or "Mozilla/5.0"}
+    if referer:
+        hdrs["Referer"] = referer.strip()
+    if origin:
+        hdrs["Origin"] = origin.strip()
+    if cookie_header:
+        hdrs["Cookie"] = cookie_header.strip()
+    req = urllib.request.Request(m3u8_url, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(256 * 1024).decode("utf-8", errors="ignore")
+    return parse_hls_variants_text(raw, base_url=m3u8_url)
+
+
+def is_gallery_dl_available() -> bool:
+    try:
+        import gallery_dl  # noqa: F401
+        return True
+    except Exception:
+        return bool(shutil.which("gallery-dl"))
+
+
+def run_gallery_dl_fallback(url: str, out_dir: Path, cookies_file: str = "", user_agent: str = "") -> tuple[str, int] | None:
+    if not is_gallery_dl_available():
+        return None
+    before = {p for p in out_dir.rglob("*") if p.is_file()}
+    cmd = [sys.executable, "-m", "gallery_dl"] if not getattr(sys, "frozen", False) else [shutil.which("gallery-dl") or "gallery-dl"]
+    cmd.extend(["-d", str(out_dir)])
+    if cookies_file and Path(cookies_file).is_file():
+        cmd.extend(["--cookies", cookies_file])
+    if user_agent:
+        cmd.extend(["--user-agent", user_agent])
+    cmd.append(url)
+    kwargs: dict = {"check": False, "stdout": subprocess.DEVNULL, "stderr": subprocess.PIPE}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    res = subprocess.run(cmd, **kwargs)
+    if res.returncode != 0:
+        return None
+    after = [p for p in out_dir.rglob("*") if p.is_file() and p not in before]
+    if not after:
+        return None
+    biggest = max(after, key=lambda p: p.stat().st_size)
+    return str(biggest), biggest.stat().st_size
+
+
 def apply_custom_metadata(
     file_path: Path,
     fmt: AudioFormat,
@@ -332,6 +459,11 @@ class YtDlpEngine:
         cookies_file: str = "",
         cookies_browser: str = "",
         proxy_url: str = "",
+        referer: str = "",
+        user_agent: str = "",
+        origin: str = "",
+        cookie_header: str = "",
+        use_impersonate: bool = True,
     ) -> PlaylistInfo:
         import yt_dlp
 
@@ -342,7 +474,14 @@ class YtDlpEngine:
         # Direct HTTP/HTTPS file link (zip, pdf, apk, mp4 direct, etc.)
         if is_direct_file_url(clean_url):
             try:
-                fname, total_bytes, _ = probe_direct_url(clean_url, proxy_url=proxy_url)
+                fname, total_bytes, _ = probe_direct_url(
+                    clean_url,
+                    proxy_url=proxy_url,
+                    referer=referer,
+                    user_agent=user_agent,
+                    origin=origin,
+                    cookie_header=cookie_header,
+                )
             except Exception:
                 parsed = urllib.parse.urlparse(clean_url)
                 fname = Path(urllib.parse.unquote(parsed.path)).name or "download.bin"
@@ -356,6 +495,10 @@ class YtDlpEngine:
                 url=clean_url,
                 site_name=host,
                 is_direct_file=True,
+                referer=referer,
+                user_agent=user_agent,
+                origin=origin,
+                cookie_header=cookie_header,
             )
             return PlaylistInfo(
                 id=item.id,
@@ -398,6 +541,8 @@ class YtDlpEngine:
         if proxy_url and proxy_url.strip():
             opts["proxy"] = proxy_url.strip()
         apply_cookie_opts(opts, cookies_file, cookies_browser)
+        apply_header_opts(opts, referer, user_agent, origin, cookie_header)
+        apply_impersonate_opts(opts, use_impersonate)
 
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(clean_url, download=False) or {}
@@ -415,6 +560,10 @@ class YtDlpEngine:
                     if not item.album:
                         item.album = playlist_title
                     item.site_name = site
+                    item.referer = referer
+                    item.user_agent = user_agent
+                    item.origin = origin
+                    item.cookie_header = cookie_header
                     tracks.append(item)
             if not tracks:
                 raise RuntimeError("No playable media items were found in this playlist.")
@@ -433,6 +582,10 @@ class YtDlpEngine:
         if not track:
             raise RuntimeError("Could not extract media metadata from URL.")
         track.site_name = str(info.get("extractor_key") or host or "Web")
+        track.referer = referer
+        track.user_agent = user_agent
+        track.origin = origin
+        track.cookie_header = cookie_header
         return PlaylistInfo(
             id=track.id,
             title=track.title,
@@ -448,13 +601,33 @@ class YtDlpEngine:
         cookies_file: str = "",
         cookies_browser: str = "",
         proxy_url: str = "",
+        referer: str = "",
+        user_agent: str = "",
+        origin: str = "",
+        cookie_header: str = "",
+        use_impersonate: bool = True,
     ) -> list[FormatOption]:
-        """Return deduplicated video resolution options with approximate sizes via yt-dlp."""
+        """Return deduplicated video resolution options (yt-dlp or HLS M3U8 master playlist)."""
         import yt_dlp
 
         clean_url = normalize_url(raw_url)
         if not clean_url or is_direct_file_url(clean_url):
             return []
+
+        if ".m3u8" in clean_url.lower():
+            try:
+                hls_opts = fetch_hls_variants(
+                    clean_url,
+                    referer=referer,
+                    user_agent=user_agent,
+                    origin=origin,
+                    cookie_header=cookie_header,
+                )
+                if hls_opts:
+                    return hls_opts
+            except Exception:
+                pass
+
         opts: dict = {
             "quiet": True,
             "no_warnings": True,
@@ -467,6 +640,8 @@ class YtDlpEngine:
         if proxy_url and proxy_url.strip():
             opts["proxy"] = proxy_url.strip()
         apply_cookie_opts(opts, cookies_file, cookies_browser)
+        apply_header_opts(opts, referer, user_agent, origin, cookie_header)
+        apply_impersonate_opts(opts, use_impersonate)
 
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(clean_url, download=False) or {}
@@ -526,6 +701,10 @@ class YtDlpEngine:
             base_dir = Path(default_music_dir())
         if task.playlist_title and task.playlist_subfolder and task.media_mode != MediaMode.FILE:
             base_dir = base_dir / sanitize_filename(task.playlist_title)
+        elif task.site_subfolder and task.media_mode == MediaMode.VIDEO:
+            sub = site_subfolder_for_url(task.track.url, task.track.site_name)
+            if sub:
+                base_dir = base_dir / sub
         base_dir.mkdir(parents=True, exist_ok=True)
         return base_dir
 
@@ -565,6 +744,10 @@ class YtDlpEngine:
                     preferred_name=task.track.title if "." in task.track.title else "",
                     proxy_url=task.proxy_url,
                     rate_limit_bps=rate_bytes,
+                    referer=task.referer or task.track.referer,
+                    user_agent=task.user_agent or task.track.user_agent,
+                    origin=task.origin or task.track.origin,
+                    cookie_header=task.cookie_header or task.track.cookie_header,
                 )
                 return out_path, size_bytes, ""
             except DirectDownloadPaused as exc:
@@ -583,18 +766,46 @@ class YtDlpEngine:
 
         js_runtimes = self.js_runtimes or find_js_runtimes()
 
-        # Universal Video Mode (MP4/MKV/WEBM, 4K-360p, optional subtitles)
+        # Universal Video Mode (MP4/MKV/WEBM, 4K-360p, optional subtitles, SponsorBlock, retry & gallery-dl fallback)
         if task.media_mode == MediaMode.VIDEO:
-            out_path, size_bytes = self._run_video_attempt(
-                target_url=target_url,
-                task=task,
-                out_dir=out_dir,
-                ffmpeg_loc=ffmpeg_loc,
-                js_runtimes=js_runtimes,
-                cancel_event=cancel_event,
-                on_progress=on_progress,
-            )
-            return out_path, size_bytes, ""
+            video_strats: list[tuple[bool, dict | None]] = [
+                (task.use_impersonate, None),
+                (False, {"youtube": {"player_client": ["android_vr"]}} if vid else None),
+            ]
+            last_vid_err: Exception | None = None
+            for use_imp, ex_args in video_strats:
+                if cancel_event.is_set():
+                    raise DownloadCancelled("Download cancelled by user")
+                try:
+                    out_path, size_bytes = self._run_video_attempt(
+                        target_url=target_url,
+                        task=task,
+                        out_dir=out_dir,
+                        ffmpeg_loc=ffmpeg_loc,
+                        js_runtimes=js_runtimes,
+                        cancel_event=cancel_event,
+                        on_progress=on_progress,
+                        use_impersonate=use_imp,
+                        extractor_args=ex_args,
+                    )
+                    return out_path, size_bytes, ""
+                except DownloadCancelled:
+                    raise
+                except Exception as exc:
+                    last_vid_err = exc
+                    continue
+
+            if task.gallery_dl_fallback and not cancel_event.is_set():
+                fb = run_gallery_dl_fallback(
+                    target_url,
+                    out_dir=out_dir,
+                    cookies_file=task.cookies_file,
+                    user_agent=task.user_agent or task.track.user_agent,
+                )
+                if fb is not None:
+                    on_progress(1.0, "", "", False)
+                    return fb[0], fb[1], ""
+            raise RuntimeError(str(last_vid_err) if last_vid_err else "Video download failed")
 
         strategies: list[dict] = [
             {
@@ -661,13 +872,19 @@ class YtDlpEngine:
         js_runtimes: dict[str, dict],
         cancel_event: threading.Event,
         on_progress: Callable[[float, str, str, bool], None],
+        use_impersonate: bool = True,
+        extractor_args: dict | None = None,
     ) -> tuple[str, int]:
         import yt_dlp
 
         work_dir = Path(tempfile.mkdtemp(prefix="khun_vid_"))
         try:
             ext = task.video_format.value
-            if task.custom_format_id:
+            effective_url = target_url
+            if task.custom_format_id.startswith("hls:"):
+                effective_url = task.custom_format_id[4:]
+                fmt_selector = "best"
+            elif task.custom_format_id:
                 fmt_selector = f"{task.custom_format_id}+bestaudio/best"
             elif task.video_quality == VideoQuality.BEST:
                 fmt_selector = f"bestvideo[ext={ext}]+bestaudio/bestvideo+bestaudio/best"
@@ -695,6 +912,9 @@ class YtDlpEngine:
                     on_progress(0.95, "", "", True)
 
             postprocessors: list[dict] = []
+            if task.sponsorblock_remove and extract_video_id(target_url):
+                postprocessors.append({"key": "SponsorBlock", "categories": ["sponsor"], "when": "after_filter"})
+                postprocessors.append({"key": "ModifyChapters", "remove_sponsor_segments": ["sponsor"]})
             if task.download_subtitles and task.embed_subtitles and ext in ("mp4", "mkv"):
                 postprocessors.append({"key": "FFmpegEmbedSubtitle"})
             if task.embed_metadata:
@@ -726,15 +946,25 @@ class YtDlpEngine:
                 ydl_opts["subtitlesformat"] = "srt/best"
             if js_runtimes:
                 ydl_opts["js_runtimes"] = js_runtimes
+            if extractor_args:
+                ydl_opts["extractor_args"] = extractor_args
             rate_bytes = parse_speed_limit_bytes(task.speed_limit)
             if rate_bytes:
                 ydl_opts["ratelimit"] = rate_bytes
             if task.proxy_url and task.proxy_url.strip():
                 ydl_opts["proxy"] = task.proxy_url.strip()
             apply_cookie_opts(ydl_opts, task.cookies_file, task.cookies_browser)
+            apply_header_opts(
+                ydl_opts,
+                referer=task.referer or task.track.referer,
+                user_agent=task.user_agent or task.track.user_agent,
+                origin=task.origin or task.track.origin,
+                cookie_header=task.cookie_header or task.track.cookie_header,
+            )
+            apply_impersonate_opts(ydl_opts, use_impersonate)
 
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([target_url])
+                ydl.download([effective_url])
 
             if cancel_event.is_set():
                 raise DownloadCancelled("Download cancelled by user")
