@@ -274,7 +274,7 @@ def test_khun_v2_rebrand_categories_and_direct_url_detection():
     from chomrieng.models import FileCategory, classify_file_category, is_direct_file_url
 
     assert APP_NAME == "KHUN Download Manager"
-    assert APP_VERSION == "4.0.0"
+    assert APP_VERSION == "5.0.0"
 
     assert is_direct_file_url("https://example.com/files/archive.zip")
     assert is_direct_file_url("https://cdn.example.org/videos/movie.mp4?token=1")
@@ -486,6 +486,92 @@ def test_v4_error_assistant_cli_and_native_host(tmp_path: Path):
     assert loaded.bridge_ask_before_download is False
     assert loaded.playlist_max_items == 25
     assert loaded.playlist_date_after == "2026-01-01"
+
+
+def test_v5_adblock_site_rules_and_browser_helpers(tmp_path: Path):
+    from chomrieng.adblock import AdBlockEngine
+    from chomrieng.site_rules import (
+        SiteRule,
+        build_anti_hotlink_header_variants,
+        load_site_rules,
+        merge_headers_for_url,
+        save_site_rules,
+    )
+    from chomrieng.ui.browser_view import (
+        classify_media_type,
+        is_sniffable_media_url,
+        normalize_browser_input,
+    )
+
+    # AdBlock built-in + EasyList/ABP parser + exception + whitelist + cosmetic CSS
+    ab = AdBlockEngine(enabled=True, popup_shield=True)
+    ab.reset_to_builtin()
+    assert ab.should_block("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", "https://example.com/")
+    assert ab.should_block("https://popads.net/pop.js", "https://movies.example.com/")
+    assert not ab.should_block("https://www.youtube.com/watch?v=abc", "https://www.youtube.com/")
+    assert ab.blocked_count("https://example.com/") == 1
+
+    added = ab.parse_filter_text(
+        """! Comment
+||eviltracker.test^
+@@||safe.eviltracker.test^
+example.org##.custom-ad-banner
+/ads/video_preroll
+"""
+    )
+    assert added >= 3
+    assert ab.should_block("https://sub.eviltracker.test/a.js", "https://news.com/")
+    assert not ab.should_block("https://safe.eviltracker.test/ok.js", "https://news.com/")
+    assert ab.should_block("https://cdn.example.com/ads/video_preroll.js", "https://news.com/")
+    css = ab.get_cosmetic_css("https://example.org/watch")
+    assert ".custom-ad-banner" in css
+    assert ".adsbygoogle" in css
+
+    assert ab.toggle_whitelist("https://example.org/watch") is True
+    assert not ab.should_block("https://popads.net/pop.js", "https://example.org/watch")
+    assert ab.get_cosmetic_css("https://example.org/watch") == ""
+    assert ab.toggle_whitelist("https://example.org/watch") is False
+
+    # Site rules JSON roundtrip & anti-hotlink header variants
+    rules_file = tmp_path / "site_rules.json"
+    rules = [SiteRule(host_pattern="cdn.myvideo.kh", headers={"Referer": "https://myvideo.kh/"}, prefer_engine="direct")]
+    save_site_rules(rules, rules_file)
+    loaded_rules = load_site_rules(rules_file)
+    assert len(loaded_rules) == 1
+    merged = merge_headers_for_url("https://cdn.myvideo.kh/v.mp4", {"User-Agent": "TestUA"}, loaded_rules)
+    assert merged["Referer"] == "https://myvideo.kh/"
+    assert merged["User-Agent"] == "TestUA"
+    variants = build_anti_hotlink_header_variants("https://cdn.example.com/a.mp4", {"Referer": "https://other.site/"})
+    assert len(variants) >= 3
+    assert any("Referer" not in v for v in variants)
+
+    # Browser helpers
+    assert is_sniffable_media_url("https://cdn.example.com/master.m3u8?token=1")
+    assert is_sniffable_media_url("https://cdn.example.com/movie.mp4")
+    assert not is_sniffable_media_url("blob:https://youtube.com/123")
+    assert not is_sniffable_media_url("https://cdn.example.com/thumb.png")
+    assert classify_media_type("https://x.com/a.m3u8") == "HLS M3U8"
+    assert classify_media_type("https://x.com/a.mpd") == "DASH MPD"
+    assert normalize_browser_input("youtube.com") == "https://youtube.com"
+    assert normalize_browser_input("khmer remix 2026").startswith("https://www.google.com/search?q=")
+
+    # AppSettings v5 roundtrip
+    storage = Storage(base_dir=tmp_path)
+    s = AppSettings(
+        adblock_enabled=True,
+        adblock_popup_shield=False,
+        adblock_whitelist=["trusted.example.com"],
+        browser_bookmarks=[{"title": "YT", "url": "https://www.youtube.com"}],
+        browser_history=[{"title": "Test", "url": "https://example.com"}],
+    )
+    storage.save_settings(s)
+    loaded = storage.load_settings()
+    assert loaded.adblock_enabled is True
+    assert loaded.adblock_popup_shield is False
+    assert loaded.adblock_whitelist == ["trusted.example.com"]
+    assert loaded.browser_bookmarks[0]["url"] == "https://www.youtube.com"
+    assert loaded.browser_history[0]["title"] == "Test"
+
 
 
 

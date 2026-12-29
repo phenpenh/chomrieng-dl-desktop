@@ -19,6 +19,8 @@ hiddenimports = [
     "mutagen.flac",
     "mutagen.oggopus",
     "qrcode",
+    "PySide6.QtWebEngineCore",
+    "PySide6.QtWebEngineWidgets",
 ]
 
 for pkg in ("yt_dlp_ejs", "curl_cffi", "gallery_dl"):

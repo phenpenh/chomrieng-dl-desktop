@@ -59,12 +59,13 @@ jobs:
         shell: pwsh
         run: |
           $readme = @"
-          KHUN Download Manager v4.0.0 (Windows x64 — All-in-One)
+          KHUN Download Manager v5.0.0 (Windows x64 — All-in-One)
           -------------------------------------------------------
           1. Keep all files inside this folder together.
           2. Double-click KHUNDownloadManager.exe to launch.
-          3. Browser Extension Companion is included inside browser_extension\.
-          4. Use KHUN-Download-Manager-Setup-v4.0.0.exe to auto-register Native Messaging
+          3. Includes built-in Chromium Video Browser + Pro AdBlock + Popup Shield!
+          4. Browser Extension Companion is included inside browser_extension\.
+          5. Use KHUN-Download-Manager-Setup-v5.0.0.exe to auto-register Native Messaging
              (zero manual Token copy!), khundm:// protocol handler, and Extension Setup Wizard.
           "@
           Set-Content -Path "dist\KHUNDownloadManager\HOW_TO_RUN.txt" -Value $readme -Encoding UTF8
@@ -72,7 +73,7 @@ jobs:
             Copy-Item -Path "browser_extension" -Destination "dist\KHUNDownloadManager\browser_extension" -Recurse -Force
           }
           Compress-Archive -Path "dist\KHUNDownloadManager\*" -DestinationPath "KHUN-Download-Manager-Windows-x64.zip" -Force
-          Compress-Archive -Path "browser_extension\*" -DestinationPath "KHUN-Browser-Extension-v4.0.0.zip" -Force
+          Compress-Archive -Path "browser_extension\*" -DestinationPath "KHUN-Browser-Extension-v5.0.0.zip" -Force
 
       - name: Build Windows Installer (Setup.exe) with Inno Setup
         shell: pwsh
@@ -88,35 +89,32 @@ jobs:
             }
           }
           & $iscc installer.iss
-          Get-Item installer_out\KHUN-Download-Manager-Setup-v4.0.0.exe | Select-Object Name, Length
+          Get-Item installer_out\KHUN-Download-Manager-Setup-v5.0.0.exe | Select-Object Name, Length
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: KHUN-Download-Manager-v4.0.0
+          name: KHUN-Download-Manager-v5.0.0
           path: |
             KHUN-Download-Manager-Windows-x64.zip
-            KHUN-Browser-Extension-v4.0.0.zip
-            installer_out\KHUN-Download-Manager-Setup-v4.0.0.exe
+            KHUN-Browser-Extension-v5.0.0.zip
+            installer_out\KHUN-Download-Manager-Setup-v5.0.0.exe
           retention-days: 30
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.0.0
-          name: "KHUN Download Manager v4.0.0 (All-in-One Windows)"
+          tag_name: v5.0.0
+          name: "KHUN Download Manager v5.0.0 (Browser + AdBlock + All-in-One)"
           body: |
-            ### New in v4.0.0 — Phases 6 & 7 (All-in-One Installer + Pro Video Capture)
-            - **All-in-One `Setup.exe`:** Bundles Desktop App + FFmpeg + Deno + `curl_cffi` + `gallery-dl` + **Browser Extension Companion (`browser_extension/`)** + **`khun_native_host.exe`** in ONE installer!
-            - **Zero-Config Native Messaging Host:** Auto-pairs the extension with Chrome/Edge/Brave/Firefox (no manual Token copy needed!) and auto-launches KHUN Desktop when closed.
-            - **`khundm://` Protocol Handler** + **1-Click Browser Extension Setup Wizard**.
-            - **MAIN-World `fetch`/`XHR` Interceptor (`inject.js`):** Captures dynamically-signed `.m3u8`/`.mpd`/`.mp4` URLs before players wrap them in `blob:`.
-            - **Optional Auto-Intercept Browser Downloads** (`chrome.downloads.onCreated`) + **IDM-style Confirmation Dialog**.
-            - **Sidecar `yt-dlp.exe` Live Updater** (Stable/Nightly inside Windows without reinstalling Setup.exe!).
-            - **Live Stream Recorder** (`.m3u8` / YouTube Live / Twitch → playable MP4), **Batch Channel/Playlist Limits**, and **Smart Khmer/English Error Assistant**.
+            ### New in v5.0.0 — Phases 8, 9 & 10
+            - **In-App Chromium Video Browser (`QtWebEngine`):** Multi-tab browsing, Bookmarks / Speed Dial, History, Desktop/Mobile UA toggle, Incognito mode, real-time `.m3u8`/`.mpd`/`.mp4` sniffer (`fetch`/`XHR` + network interceptor), and live Cookie/Header bridge directly to the downloader!
+            - **Pro Ads Blocker & Popup Shield:** 120+ built-in ad/tracker/popup/pre-roll domains + EasyList/ABP filter parser (`||domain^`, `@@||exception^`, cosmetic CSS hiding `##.selector`), live Filter List updater with offline cache, per-site Whitelist, blocked counter badge, and popup tab shield.
+            - **Universal Engine v5:** Custom JSON Site Rules (`site_rules.json`), shortener/redirect auto-resolver, anti-hotlink HTTP 403 retry header variants, and seamless session Cookie handoff from Browser to engine.
+            - **All-in-One `Setup-v5.0.0.exe`:** Still bundles `browser_extension/`, `khun_native_host.exe`, `khundm://`, FFmpeg, Deno, `curl_cffi`, and `gallery-dl`.
           files: |
             KHUN-Download-Manager-Windows-x64.zip
-            KHUN-Browser-Extension-v4.0.0.zip
-            installer_out\KHUN-Download-Manager-Setup-v4.0.0.exe
+            KHUN-Browser-Extension-v5.0.0.zip
+            installer_out\KHUN-Download-Manager-Setup-v5.0.0.exe
           draft: false
           prerelease: false

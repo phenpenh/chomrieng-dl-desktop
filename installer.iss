@@ -1,14 +1,14 @@
-; Inno Setup All-in-One Installer for KHUN Download Manager v4.0.0 (Windows 10/11 x64)
-; Bundles Desktop App + FFmpeg + Deno + curl_cffi + gallery-dl + Browser Extension + Native Messaging Host
+; Inno Setup All-in-One Installer for KHUN Download Manager v5.0.0 (Windows 10/11 x64)
+; Bundles Desktop App + Chromium Browser + AdBlock + FFmpeg + Deno + curl_cffi + gallery-dl + Extension + Native Messaging Host
 [Setup]
 AppName=KHUN Download Manager
-AppVersion=4.0.0
+AppVersion=5.0.0
 AppPublisher=KHUN
 AppPublisherURL=https://github.com/phenpenh/chomrieng-dl-desktop
 DefaultDirName={autopf}\KHUNDownloadManager
 DefaultGroupName=KHUN Download Manager
 OutputDir=installer_out
-OutputBaseFilename=KHUN-Download-Manager-Setup-v4.0.0
+OutputBaseFilename=KHUN-Download-Manager-Setup-v5.0.0
 SetupIconFile=assets\icon.ico
 UninstallDisplayIcon={app}\KHUNDownloadManager.exe
 Compression=lzma2

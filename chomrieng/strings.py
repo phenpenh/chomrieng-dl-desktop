@@ -223,6 +223,35 @@ class AppStrings:
     live_rec_stop: str
     playlist_max_label: str
     playlist_date_label: str
+    # v5.0.0 Phase 8-10 strings
+    tab_browser: str
+    browser_address_placeholder: str
+    browser_new_tab: str
+    browser_bookmark_toggle: str
+    browser_ua_toggle: str
+    browser_incognito: str
+    browser_history_title: str
+    browser_clear_history: str
+    browser_open_url: str
+    browser_detected_title: str
+    browser_detected_hint: str
+    browser_detected_btn: str
+    browser_download_page: str
+    browser_clear_media: str
+    browser_no_media: str
+    browser_unavailable: str
+    adblock_title: str
+    adblock_enable: str
+    adblock_disable: str
+    adblock_popup_shield: str
+    adblock_whitelist_add: str
+    adblock_whitelist_remove: str
+    adblock_update_btn: str
+    adblock_rules_count: str
+    adblock_updated_msg: str
+    site_rules_btn: str
+    close: str
+    download_now: str
 
 
 KHMER = AppStrings(
@@ -324,7 +353,7 @@ KHMER = AppStrings(
     ffmpeg_missing="រកមិនឃើញ",
     deno_ready="រួចរាល់",
     deno_missing="រកមិនឃើញ",
-    version_label="KHUN Download Manager v4.0.0",
+    version_label="KHUN Download Manager v5.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC រក្សាគុណភាពដើមដោយស្វ័យប្រវត្តិ",
     playlist_title="បទក្នុង Playlist",
@@ -438,6 +467,34 @@ KHMER = AppStrings(
     live_rec_stop="បញ្ឈប់ & រក្សាទុក",
     playlist_max_label="ចំនួនវីដេអូអតិបរមាក្នុង Channel/Playlist (0=ទាំងអស់)",
     playlist_date_label="ទាញយកតែក្រោយថ្ងៃ (YYYY-MM-DD)",
+    tab_browser="Browser",
+    browser_address_placeholder="វាយអាសយដ្ឋាន website ឬស្វែងរក Google...",
+    browser_new_tab="Tab ថ្មី",
+    browser_bookmark_toggle="រក្សាទុក Bookmark",
+    browser_ua_toggle="ប្ដូរ Desktop / Mobile UA",
+    browser_incognito="Incognito Mode",
+    browser_history_title="ប្រវត្តិ Browser",
+    browser_clear_history="សម្អាតប្រវត្តិ",
+    browser_open_url="បើក Link",
+    browser_detected_title="វីដេអូ / Media ដែលរកឃើញ",
+    browser_detected_hint="ជ្រើសវីដេអូ ឬ stream (.m3u8/.mpd/.mp4) ដើម្បីទាញយកជាមួយ Headers/Cookies៖",
+    browser_detected_btn="ទាញយក ({count})",
+    browser_download_page="ទាញយកទំព័រនេះ",
+    browser_clear_media="សម្អាត",
+    browser_no_media="កំពុងស្វែងរកវីដេអូ... ចុច Play វីដេអូនៅលើ website",
+    browser_unavailable="PySide6-WebEngine មិនមាននៅលើប្រព័ន្ធនេះទេ។",
+    adblock_title="Pro Ads Blocker & Popup Shield",
+    adblock_enable="បើក Ads Blocker",
+    adblock_disable="បិទ Ads Blocker",
+    adblock_popup_shield="ទប់ស្កាត់ Popup & Redirect Ads",
+    adblock_whitelist_add="លើកលែង website នេះ (Whitelist)",
+    adblock_whitelist_remove="ដកចេញពី Whitelist",
+    adblock_update_btn="អាប់ដេត Filter Lists (EasyList)",
+    adblock_rules_count="Rules: {domains} domains • {css} CSS",
+    adblock_updated_msg="បានអាប់ដេត AdBlock rules: +{count}",
+    site_rules_btn="កែ Custom Site Rules (JSON)",
+    close="បិទ",
+    download_now="ទាញយកឥឡូវ",
 )
 
 
@@ -540,7 +597,7 @@ ENGLISH = AppStrings(
     ffmpeg_missing="Not found",
     deno_ready="Ready",
     deno_missing="Not found",
-    version_label="KHUN Download Manager v4.0.0",
+    version_label="KHUN Download Manager v5.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC keeps original lossless quality automatically",
     playlist_title="Playlist Items",
@@ -654,6 +711,34 @@ ENGLISH = AppStrings(
     live_rec_stop="Stop & Save MP4",
     playlist_max_label="Max Channel/Playlist videos (0 = all)",
     playlist_date_label="Only after date (YYYY-MM-DD)",
+    tab_browser="Browser",
+    browser_address_placeholder="Enter website URL or search Google...",
+    browser_new_tab="New Tab",
+    browser_bookmark_toggle="Toggle Bookmark",
+    browser_ua_toggle="Switch Desktop / Mobile UA",
+    browser_incognito="Incognito Mode",
+    browser_history_title="Browser History",
+    browser_clear_history="Clear History",
+    browser_open_url="Open URL",
+    browser_detected_title="Detected Video / Media Streams",
+    browser_detected_hint="Choose a video or stream (.m3u8/.mpd/.mp4) to download with captured Headers/Cookies:",
+    browser_detected_btn="Download ({count})",
+    browser_download_page="Download This Page",
+    browser_clear_media="Clear",
+    browser_no_media="Sniffing videos... Press Play on any video page",
+    browser_unavailable="PySide6-WebEngine is not installed on this system.",
+    adblock_title="Pro Ads Blocker & Popup Shield",
+    adblock_enable="Enable Ads Blocker",
+    adblock_disable="Disable Ads Blocker",
+    adblock_popup_shield="Block Popup & Redirect Ads",
+    adblock_whitelist_add="Whitelist this site",
+    adblock_whitelist_remove="Remove site from Whitelist",
+    adblock_update_btn="Update Filter Lists (EasyList)",
+    adblock_rules_count="Rules: {domains} domains • {css} CSS",
+    adblock_updated_msg="AdBlock rules updated: +{count}",
+    site_rules_btn="Edit Custom Site Rules (JSON)",
+    close="Close",
+    download_now="Download Now",
 )
 
 

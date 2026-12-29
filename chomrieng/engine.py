@@ -340,16 +340,24 @@ def apply_header_opts(
     user_agent: str = "",
     origin: str = "",
     cookie_header: str = "",
+    url: str = "",
 ) -> None:
+    from .site_rules import merge_headers_for_url
+
     hdrs: dict[str, str] = dict(opts.get("http_headers") or {})
+    explicit: dict[str, str] = {}
     if referer and referer.strip():
-        hdrs["Referer"] = referer.strip()
+        explicit["Referer"] = referer.strip()
     if user_agent and user_agent.strip():
-        hdrs["User-Agent"] = user_agent.strip()
+        explicit["User-Agent"] = user_agent.strip()
     if origin and origin.strip():
-        hdrs["Origin"] = origin.strip()
+        explicit["Origin"] = origin.strip()
     if cookie_header and cookie_header.strip():
-        hdrs["Cookie"] = cookie_header.strip()
+        explicit["Cookie"] = cookie_header.strip()
+    if url:
+        hdrs.update(merge_headers_for_url(url, explicit))
+    else:
+        hdrs.update(explicit)
     if hdrs:
         opts["http_headers"] = hdrs
 
@@ -589,6 +597,13 @@ class YtDlpEngine:
         clean_url = normalize_url(raw_url)
         if not clean_url:
             raise RuntimeError("Invalid URL. Please enter a valid http:// or https:// link.")
+
+        from .site_rules import resolve_redirect_url
+
+        clean_url = resolve_redirect_url(
+            clean_url,
+            headers={"Referer": referer, "User-Agent": user_agent, "Cookie": cookie_header} if (referer or user_agent or cookie_header) else None,
+        )
 
         # Direct HTTP/HTTPS file link (zip, pdf, apk, mp4 direct, etc.)
         if is_direct_file_url(clean_url):
@@ -1085,6 +1100,7 @@ class YtDlpEngine:
                 user_agent=task.user_agent or task.track.user_agent,
                 origin=task.origin or task.track.origin,
                 cookie_header=task.cookie_header or task.track.cookie_header,
+                url=effective_url,
             )
             apply_impersonate_opts(ydl_opts, use_impersonate)
 

@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Callable
 
 from .models import format_duration, sanitize_filename
+from .site_rules import build_anti_hotlink_header_variants, merge_headers_for_url
 
-_UA = "KHUN-Download-Manager/2.0.0 (Windows NT 10.0; Win64; x64)"
+_UA = "KHUN-Download-Manager/5.0.0 (Windows NT 10.0; Win64; x64)"
 _CHUNK_SIZE = 1024 * 64
 _CONTENT_DISP_RE = re.compile(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', re.IGNORECASE)
 
@@ -64,39 +65,48 @@ def probe_direct_url(
     origin: str = "",
     cookie_header: str = "",
 ) -> tuple[str, int, bool]:
-    """Return (filename, total_bytes, supports_range) via HEAD/GET probe."""
+    """Return (filename, total_bytes, supports_range) via HEAD/GET probe with anti-hotlink 403 fallback."""
     opener = _build_opener(proxy_url)
-    hdrs = _build_headers(referer=referer, user_agent=user_agent, origin=origin, cookie_header=cookie_header)
-    req = urllib.request.Request(url, method="HEAD", headers=hdrs)
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            name = _filename_from_headers(url, resp.headers)
-            total = int(resp.headers.get("Content-Length") or 0)
-            accept_ranges = (resp.headers.get("Accept-Ranges") or "").lower()
-            supports_range = "bytes" in accept_ranges and total > 0
-            return name, total, supports_range
-    except Exception:
-        pass
-
-    # Fallback: GET first byte
-    get_hdrs = _build_headers(
-        {"Range": "bytes=0-0"},
-        referer=referer,
-        user_agent=user_agent,
-        origin=origin,
-        cookie_header=cookie_header,
+    base_hdrs = merge_headers_for_url(
+        url,
+        _build_headers(referer=referer, user_agent=user_agent, origin=origin, cookie_header=cookie_header),
     )
-    req = urllib.request.Request(url, method="GET", headers=get_hdrs)
-    with opener.open(req, timeout=timeout) as resp:
-        name = _filename_from_headers(url, resp.headers)
-        cr = resp.headers.get("Content-Range") or ""
-        supports_range = resp.status == 206 and "/" in cr
-        if supports_range:
-            total_str = cr.rsplit("/", 1)[-1].strip()
-            total = int(total_str) if total_str.isdigit() else 0
-        else:
-            total = int(resp.headers.get("Content-Length") or 0)
-        return name, total, supports_range
+    variants = build_anti_hotlink_header_variants(url, base_hdrs)
+
+    for hdrs in variants:
+        req = urllib.request.Request(url, method="HEAD", headers=hdrs)
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                name = _filename_from_headers(url, resp.headers)
+                total = int(resp.headers.get("Content-Length") or 0)
+                accept_ranges = (resp.headers.get("Accept-Ranges") or "").lower()
+                supports_range = "bytes" in accept_ranges and total > 0
+                return name, total, supports_range
+        except Exception:
+            pass
+
+    # Fallback: GET first byte across anti-hotlink header variants
+    last_exc: Exception | None = None
+    for hdrs in variants:
+        get_hdrs = dict(hdrs)
+        get_hdrs["Range"] = "bytes=0-0"
+        req = urllib.request.Request(url, method="GET", headers=get_hdrs)
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                name = _filename_from_headers(url, resp.headers)
+                cr = resp.headers.get("Content-Range") or ""
+                supports_range = resp.status == 206 and "/" in cr
+                if supports_range:
+                    total_str = cr.rsplit("/", 1)[-1].strip()
+                    total = int(total_str) if total_str.isdigit() else 0
+                else:
+                    total = int(resp.headers.get("Content-Length") or 0)
+                return name, total, supports_range
+        except Exception as exc:
+            last_exc = exc
+    if last_exc is not None:
+        raise last_exc
+    return _filename_from_headers(url, {}), 0, False
 
 
 def _build_opener(proxy_url: str = "") -> urllib.request.OpenerDirector:

@@ -462,6 +462,11 @@ class AppSettings:
     bridge_ask_before_download: bool = True
     playlist_max_items: int = 0
     playlist_date_after: str = ""
+    adblock_enabled: bool = True
+    adblock_popup_shield: bool = True
+    adblock_whitelist: list[str] = field(default_factory=list)
+    browser_bookmarks: list[dict[str, str]] = field(default_factory=list)
+    browser_history: list[dict[str, str]] = field(default_factory=list)
     cookies_file: str = ""
     cookies_browser: str = ""
     speed_limit: str = ""
@@ -513,6 +518,11 @@ class AppSettings:
             "bridge_ask_before_download": self.bridge_ask_before_download,
             "playlist_max_items": max(0, int(self.playlist_max_items or 0)),
             "playlist_date_after": self.playlist_date_after,
+            "adblock_enabled": self.adblock_enabled,
+            "adblock_popup_shield": self.adblock_popup_shield,
+            "adblock_whitelist": list(self.adblock_whitelist[:200]),
+            "browser_bookmarks": list(self.browser_bookmarks[:50]),
+            "browser_history": list(self.browser_history[:200]),
             "cookies_file": self.cookies_file,
             "cookies_browser": self.cookies_browser,
             "speed_limit": self.speed_limit,
@@ -539,6 +549,23 @@ class AppSettings:
 
         raw_hist = data.get("search_history")
         history = [str(x).strip() for x in raw_hist if str(x).strip()][:15] if isinstance(raw_hist, list) else []
+
+        raw_wl = data.get("adblock_whitelist")
+        wl = [str(x).strip().lower() for x in raw_wl if str(x).strip()][:200] if isinstance(raw_wl, list) else []
+
+        raw_bm = data.get("browser_bookmarks")
+        bms = (
+            [{"title": str(x.get("title") or ""), "url": str(x.get("url") or "")} for x in raw_bm if isinstance(x, dict) and x.get("url")][:50]
+            if isinstance(raw_bm, list)
+            else []
+        )
+
+        raw_bh = data.get("browser_history")
+        bhist = (
+            [{"title": str(x.get("title") or ""), "url": str(x.get("url") or "")} for x in raw_bh if isinstance(x, dict) and x.get("url")][:200]
+            if isinstance(raw_bh, list)
+            else []
+        )
 
         raw_watch = data.get("watched_playlists")
         watched = (
@@ -597,6 +624,11 @@ class AppSettings:
             bridge_ask_before_download=bool(data.get("bridge_ask_before_download", True)),
             playlist_max_items=pl_max,
             playlist_date_after=str(data.get("playlist_date_after") or "").strip(),
+            adblock_enabled=bool(data.get("adblock_enabled", True)),
+            adblock_popup_shield=bool(data.get("adblock_popup_shield", True)),
+            adblock_whitelist=wl,
+            browser_bookmarks=bms,
+            browser_history=bhist,
             cookies_file=str(data.get("cookies_file", "")),
             cookies_browser=str(data.get("cookies_browser", "")),
             speed_limit=str(data.get("speed_limit", "")),

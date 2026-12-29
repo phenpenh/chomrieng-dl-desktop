@@ -77,6 +77,9 @@ from ..wifi_share import WifiShareServer
 from .library_view import LibraryView
 from .queue_view import QueueView
 from .search_view import SearchView
+from ..adblock import AdBlockEngine
+from ..site_rules import load_site_rules, site_rules_path
+from .browser_view import BrowserView
 from .settings_view import SettingsView
 from .widgets import (
     BulkMetadataDialog,
@@ -108,6 +111,7 @@ class _WorkerSignals(QObject):
     tool_done = Signal(str, str)
     bridge_download_received = Signal(dict)
     ytdlp_updated = Signal(str, str)
+    adblock_updated = Signal(int, str)
 
 
 class _FuncTask(QRunnable):
@@ -167,6 +171,11 @@ class MainWindow(QMainWindow):
         self.search_client = YouTubeMusicSearchClient()
         self.search_client.warm_up()
         self.engine = YtDlpEngine()
+        self.adblock = AdBlockEngine(
+            enabled=self.settings.adblock_enabled,
+            popup_shield=self.settings.adblock_popup_shield,
+        )
+        self.adblock.set_whitelist(self.settings.adblock_whitelist)
         self.pool = QThreadPool.globalInstance()
         if self.pool.maxThreadCount() < 8:
             self.pool.setMaxThreadCount(8)
@@ -274,11 +283,12 @@ class MainWindow(QMainWindow):
         sl.addWidget(self.brand_sub)
         sl.addSpacing(18)
 
+        self._nav_stack_order = [0, 4, 1, 2, 3]
         self.nav_buttons: list[QPushButton] = []
-        for idx in range(4):
+        for stack_idx in self._nav_stack_order:
             btn = QPushButton()
             btn.setObjectName("NavButton")
-            btn.clicked.connect(lambda _=False, i=idx: self._switch_tab(i))
+            btn.clicked.connect(lambda _=False, i=stack_idx: self._switch_tab(i))
             sl.addWidget(btn)
             self.nav_buttons.append(btn)
 
@@ -308,10 +318,18 @@ class MainWindow(QMainWindow):
             ffmpeg_found=bool(self.engine.ffmpeg_dir),
             deno_found="deno" in self.engine.js_runtimes,
         )
+        self.browser_view = BrowserView(
+            adblock=self.adblock,
+            s=strings,
+            bookmarks=self.settings.browser_bookmarks or None,
+            history=self.settings.browser_history or None,
+            parent=self,
+        )
         self.stack.addWidget(self.search_view)
         self.stack.addWidget(self.queue_view)
         self.stack.addWidget(self.library_view)
         self.stack.addWidget(self.settings_view)
+        self.stack.addWidget(self.browser_view)
         body.addWidget(self.stack, 1)
 
         outer.addLayout(body, 1)
@@ -379,6 +397,8 @@ class MainWindow(QMainWindow):
             return
         self.wifi_server.stop()
         self.bridge_server.stop()
+        if hasattr(self, "browser_view") and self.browser_view is not None:
+            self.browser_view.cleanup()
         super().closeEvent(event)
 
     # ---------- Drag & Drop ----------
@@ -464,6 +484,14 @@ class MainWindow(QMainWindow):
         self.settings_view.open_ext_wizard_clicked.connect(self._open_extension_wizard)
         self.settings_view.update_ytdlp_clicked.connect(self._update_sidecar_ytdlp)
         self.settings_view.live_recorder_clicked.connect(self._open_live_recorder)
+        self.settings_view.update_adblock_clicked.connect(self._update_adblock_filters)
+        self.settings_view.open_site_rules_clicked.connect(self._open_site_rules_file)
+
+        self.browser_view.media_download_requested.connect(self._on_browser_media_download)
+        self.browser_view.bookmarks_changed.connect(self._on_browser_bookmarks_changed)
+        self.browser_view.history_changed.connect(self._on_browser_history_changed)
+        self.browser_view.adblock_state_changed.connect(self._on_adblock_state_changed)
+        self.browser_view.update_filters_requested.connect(self._update_adblock_filters)
 
         self.mini_player.toggle_play.connect(self._toggle_play)
         self.mini_player.prev_clicked.connect(self._play_prev)
@@ -483,6 +511,7 @@ class MainWindow(QMainWindow):
         self.signals.formats_inspected.connect(self._on_formats_inspected)
         self.signals.bridge_download_received.connect(self._on_bridge_download)
         self.signals.ytdlp_updated.connect(self._on_ytdlp_updated)
+        self.signals.adblock_updated.connect(self._on_adblock_updated)
 
         if self._initial_url:
             QTimer.singleShot(350, lambda: self._resolve_url(self._initial_url))
@@ -514,6 +543,7 @@ class MainWindow(QMainWindow):
         )
         labels = [
             f"🔎  {s.tab_search}",
+            f"🌐  {s.tab_browser}",
             f"⬇  {s.tab_queue}" + (f" ({active})" if active else ""),
             f"🎵  {s.tab_library}",
             f"⚙  {s.tab_settings}",
@@ -524,6 +554,7 @@ class MainWindow(QMainWindow):
         self.queue_view.apply_strings(s)
         self.library_view.apply_strings(s, self.settings.output_dir)
         self.settings_view.apply_strings(s)
+        self.browser_view.apply_strings(s)
         self._refresh_tray_labels()
 
     def _apply_theme(self) -> None:
@@ -536,8 +567,8 @@ class MainWindow(QMainWindow):
 
     def _switch_tab(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
-        for i, btn in enumerate(self.nav_buttons):
-            btn.setProperty("active", i == index)
+        for stack_idx, btn in zip(self._nav_stack_order, self.nav_buttons):
+            btn.setProperty("active", stack_idx == index)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
@@ -549,6 +580,10 @@ class MainWindow(QMainWindow):
     def _on_settings_changed(self, updated: AppSettings) -> None:
         self.settings = updated
         self.storage.save_settings(updated)
+        self.adblock.enabled = updated.adblock_enabled
+        self.adblock.popup_shield = updated.adblock_popup_shield
+        self.adblock.set_whitelist(updated.adblock_whitelist)
+        self.browser_view._refresh_shield_badge()
         self.queue_view.set_concurrency(updated.max_concurrent_downloads)
         if updated.browser_bridge_enabled and not self.bridge_server.is_running:
             self.bridge_server.start()
@@ -1676,3 +1711,61 @@ class MainWindow(QMainWindow):
         self.library = [t for t in self.library if t.id != track.id]
         self.storage.save_library(self.library)
         self._sync_library_views()
+
+    # ---------- v5.0.0 In-App Browser, AdBlock & Site Rules ----------
+    def _on_browser_media_download(self, url: str, title: str, headers: dict) -> None:
+        hdrs = dict(headers or {})
+        self._on_bridge_download(
+            {
+                "url": url,
+                "title": title,
+                "mode": "video",
+                "referer": hdrs.get("Referer", ""),
+                "origin": hdrs.get("Origin", ""),
+                "user_agent": hdrs.get("User-Agent", ""),
+                "cookies": hdrs.get("Cookie", ""),
+            }
+        )
+
+    def _on_browser_bookmarks_changed(self, bookmarks: list) -> None:
+        self.settings.browser_bookmarks = list(bookmarks[:50])
+        self.storage.save_settings(self.settings)
+
+    def _on_browser_history_changed(self, history: list) -> None:
+        self.settings.browser_history = list(history[:200])
+        self.storage.save_settings(self.settings)
+
+    def _on_adblock_state_changed(self, enabled: bool, whitelist: list) -> None:
+        self.settings.adblock_enabled = bool(enabled)
+        self.settings.adblock_whitelist = list(whitelist[:200])
+        self.storage.save_settings(self.settings)
+        self.settings_view.cb_adblock.blockSignals(True)
+        self.settings_view.cb_adblock.setChecked(self.settings.adblock_enabled)
+        self.settings_view.cb_adblock.blockSignals(False)
+
+    def _update_adblock_filters(self) -> None:
+        self._show_toast(get_strings(self.settings.language).adblock_update_btn + "...")
+
+        def job() -> None:
+            try:
+                count, err = self.adblock.update_filter_lists()
+                self.signals.adblock_updated.emit(count, err)
+            except Exception as exc:
+                self.signals.adblock_updated.emit(0, str(exc))
+
+        self.pool.start(_FuncTask(job))
+
+    def _on_adblock_updated(self, count: int, err: str) -> None:
+        s = get_strings(self.settings.language)
+        if count > 0:
+            self._show_toast(s.adblock_updated_msg.format(count=count))
+        else:
+            self._show_toast(f"{s.error_occurred}: {err}")
+
+    def _open_site_rules_file(self) -> None:
+        load_site_rules()  # Ensure default site_rules.json exists
+        path = site_rules_path()
+        try:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        except Exception as exc:
+            self._show_toast(str(exc))
