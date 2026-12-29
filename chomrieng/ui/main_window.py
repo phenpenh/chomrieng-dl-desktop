@@ -43,8 +43,11 @@ from ..engine import (
     is_playlist_url,
     is_url,
     normalize_url,
+    record_live_stream,
+    update_sidecar_ytdlp,
     write_m3u8_playlist,
 )
+from ..error_helper import diagnose_download_error
 from ..lyrics import fetch_lyrics
 from ..models import (
     AppSettings,
@@ -77,8 +80,10 @@ from .search_view import SearchView
 from .settings_view import SettingsView
 from .widgets import (
     BulkMetadataDialog,
+    ExtensionSetupDialog,
     FormatDialog,
     ImageCache,
+    LiveRecorderDialog,
     LyricsDialog,
     MediaToolsDialog,
     MiniPlayerBar,
@@ -102,6 +107,7 @@ class _WorkerSignals(QObject):
     trim_done = Signal(str, str)
     tool_done = Signal(str, str)
     bridge_download_received = Signal(dict)
+    ytdlp_updated = Signal(str, str)
 
 
 class _FuncTask(QRunnable):
@@ -114,8 +120,15 @@ class _FuncTask(QRunnable):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, icon_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        icon_path: Path | None = None,
+        initial_url: str = "",
+        open_extension_wizard: bool = False,
+    ) -> None:
         super().__init__()
+        self._initial_url = (initial_url or "").strip()
+        self._open_ext_wizard_on_start = bool(open_extension_wizard)
         self.storage = Storage()
         self.settings: AppSettings = self.storage.load_settings()
         self.library: list[DownloadedTrack] = self.storage.load_library()
@@ -448,6 +461,9 @@ class MainWindow(QMainWindow):
         self.settings_view.import_backup_clicked.connect(self._import_backup)
         self.settings_view.copy_bridge_token_clicked.connect(self._copy_bridge_token)
         self.settings_view.open_ext_folder_clicked.connect(self._open_extension_folder)
+        self.settings_view.open_ext_wizard_clicked.connect(self._open_extension_wizard)
+        self.settings_view.update_ytdlp_clicked.connect(self._update_sidecar_ytdlp)
+        self.settings_view.live_recorder_clicked.connect(self._open_live_recorder)
 
         self.mini_player.toggle_play.connect(self._toggle_play)
         self.mini_player.prev_clicked.connect(self._play_prev)
@@ -466,6 +482,12 @@ class MainWindow(QMainWindow):
         self.signals.resolve_done.connect(self._on_resolve_done)
         self.signals.formats_inspected.connect(self._on_formats_inspected)
         self.signals.bridge_download_received.connect(self._on_bridge_download)
+        self.signals.ytdlp_updated.connect(self._on_ytdlp_updated)
+
+        if self._initial_url:
+            QTimer.singleShot(350, lambda: self._resolve_url(self._initial_url))
+        if self._open_ext_wizard_on_start:
+            QTimer.singleShot(500, self._open_extension_wizard)
         self.signals.download_progress.connect(self._on_download_progress)
         self.signals.download_done.connect(self._on_download_done)
         self.signals.lyrics_loaded.connect(self._on_lyrics_loaded)
@@ -613,7 +635,15 @@ class MainWindow(QMainWindow):
 
         def job() -> None:
             try:
-                info = self.engine.resolve_url(clean, cookies_file=cf, cookies_browser=cb, proxy_url=px)
+                info = self.engine.resolve_url(
+                    clean,
+                    cookies_file=cf,
+                    cookies_browser=cb,
+                    proxy_url=px,
+                    use_impersonate=self.settings.impersonate_enabled,
+                    playlist_max_items=self.settings.playlist_max_items,
+                    date_after=self.settings.playlist_date_after,
+                )
                 self.signals.resolve_done.emit(info, "")
             except Exception as exc:
                 self.signals.resolve_done.emit(None, str(exc))
@@ -948,7 +978,9 @@ class MainWindow(QMainWindow):
                 task.eta = ""
             elif error:
                 task.status = DownloadStatus.FAILED
-                task.error_message = error
+                diag = diagnose_download_error(error)
+                is_km = self.settings.language.value == "km"
+                task.error_message = f"{diag.message(is_km)}\n[{error[:180]}]"
                 task.speed = ""
                 task.eta = ""
             else:
@@ -1090,6 +1122,11 @@ class MainWindow(QMainWindow):
             origin=origin,
             cookie_header=cookies,
         )
+        if self.settings.bridge_ask_before_download:
+            self._restore_from_tray()
+            self._open_track_dialog(track)
+            return
+
         task = DownloadTask(
             track=track,
             format=self.settings.default_format,
@@ -1129,19 +1166,93 @@ class MainWindow(QMainWindow):
         QGuiApplication.clipboard().setText(tok)
         self._show_toast(get_strings(self.settings.language).token_copied)
 
-    def _open_extension_folder(self) -> None:
+    def _find_extension_dir(self) -> Path | None:
         import sys
 
         if getattr(sys, "frozen", False):
-            ext_dir = Path(sys.executable).resolve().parent / "browser_extension"
-            if not ext_dir.is_dir():
-                ext_dir = Path(getattr(sys, "_MEIPASS", ".")) / "browser_extension"
+            candidates = [
+                Path(sys.executable).resolve().parent / "browser_extension",
+                Path(getattr(sys, "_MEIPASS", ".")) / "browser_extension",
+            ]
         else:
-            ext_dir = Path(__file__).resolve().parent.parent.parent / "browser_extension"
-        if ext_dir.is_dir():
+            candidates = [Path(__file__).resolve().parent.parent.parent / "browser_extension"]
+        for c in candidates:
+            if c.is_dir():
+                return c
+        return None
+
+    def _open_extension_folder(self) -> None:
+        ext_dir = self._find_extension_dir()
+        if ext_dir is not None:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(ext_dir)))
         else:
-            self._show_toast(f"Extension folder not found: {ext_dir}")
+            self._show_toast("Extension folder not found")
+
+    def _open_extension_wizard(self) -> None:
+        s = get_strings(self.settings.language)
+        dlg = ExtensionSetupDialog(
+            self,
+            ext_dir=self._find_extension_dir(),
+            bridge_url=self.bridge_server.base_url,
+            bridge_token=self.settings.bridge_token or self.bridge_server.token,
+            strings=s,
+        )
+        dlg.exec()
+
+    def _update_sidecar_ytdlp(self) -> None:
+        s = get_strings(self.settings.language)
+        self.settings_view.update_ytdlp_btn.setEnabled(False)
+        self.settings_view.update_ytdlp_btn.setText(s.updating_ytdlp)
+        ch = self.settings.ytdlp_channel
+
+        def job() -> None:
+            try:
+                _, ver = update_sidecar_ytdlp(channel=ch)
+                self.signals.ytdlp_updated.emit(ver, "")
+            except Exception as exc:
+                self.signals.ytdlp_updated.emit("", str(exc))
+
+        self.pool.start(_FuncTask(job))
+
+    def _on_ytdlp_updated(self, version: str, error: str) -> None:
+        s = get_strings(self.settings.language)
+        self.settings_view.update_ytdlp_btn.setEnabled(True)
+        self.settings_view.update_ytdlp_btn.setText(s.update_ytdlp_btn)
+        if error:
+            self._show_toast(f"{s.error_occurred}: {error[:120]}")
+        else:
+            self._show_toast(s.ytdlp_updated_msg.format(ver=version))
+            self.settings_view.ytdlp_lbl.setText(f"yt-dlp: {version} (sidecar)")
+
+    def _open_live_recorder(self) -> None:
+        import uuid
+
+        s = get_strings(self.settings.language)
+        dlg = LiveRecorderDialog(self, s)
+        if not dlg.exec():
+            return
+        url, title, ref = dlg.values()
+        if not url.lower().startswith(("http://", "https://")):
+            return
+        task_id = f"live_{uuid.uuid4().hex[:8]}"
+        track = TrackItem(id=task_id, title=f"[LIVE] {title}", artist="Live Stream", url=url, site_name="Live", referer=ref)
+        task = DownloadTask(track=track, media_mode=MediaMode.VIDEO, output_dir=self.settings.video_output_dir, task_id=task_id, referer=ref)
+        self.tasks.insert(0, task)
+        self._active_task_ids.add(task_id)
+        task.status = DownloadStatus.DOWNLOADING
+        cancel_ev = threading.Event()
+        self._cancel_events[task_id] = cancel_ev
+        self.queue_view.set_tasks(self.tasks)
+        self._switch_tab(1)
+
+        def job() -> None:
+            try:
+                out_path, sz = record_live_stream(url, self.settings.video_output_dir, cancel_ev, title=title, referer=ref)
+                self.signals.download_done.emit(task_id, out_path, sz, "", "")
+            except Exception as exc:
+                self.signals.download_done.emit(task_id, "", 0, "", str(exc))
+
+        self.pool.start(_FuncTask(job))
 
     def _check_schedule(self) -> None:
         sched = (self.settings.schedule_time or "").strip()

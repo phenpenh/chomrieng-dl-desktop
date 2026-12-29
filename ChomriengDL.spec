@@ -66,11 +66,42 @@ exe = EXE(
     icon=str(project_root / "assets" / "icon.ico") if (project_root / "assets" / "icon.ico").is_file() else None,
 )
 
+# Native Messaging Host (console stdio executable for Chrome/Edge/Brave/Firefox)
+host_a = Analysis(
+    ["khun_native_host.py"],
+    pathex=[str(project_root)],
+    binaries=[],
+    datas=[],
+    hiddenimports=[],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["PySide6", "tkinter", "matplotlib", "numpy", "scipy", "pandas", "PIL"],
+    noarchive=False,
+)
+host_pyz = PYZ(host_a.pure)
+host_exe = EXE(
+    host_pyz,
+    host_a.scripts,
+    [],
+    exclude_binaries=True,
+    name="khun_native_host",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+)
+
 coll = COLLECT(
     exe,
     a.binaries,
     a.zipfiles,
     a.datas,
+    host_exe,
+    host_a.binaries,
+    host_a.zipfiles,
+    host_a.datas,
     strip=False,
     upx=False,
     upx_exclude=[],

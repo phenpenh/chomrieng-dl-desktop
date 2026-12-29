@@ -208,6 +208,21 @@ class AppStrings:
     refresh_link_title: str
     refresh_link_hint: str
     speed_graph_label: str
+    # v4.0.0 Phase 6-7 strings
+    bridge_ask_label: str
+    ext_wizard_btn: str
+    ext_wizard_title: str
+    ext_wizard_body: str
+    ext_test_btn: str
+    update_ytdlp_btn: str
+    updating_ytdlp: str
+    ytdlp_updated_msg: str
+    live_rec_btn: str
+    live_rec_title: str
+    live_rec_start: str
+    live_rec_stop: str
+    playlist_max_label: str
+    playlist_date_label: str
 
 
 KHMER = AppStrings(
@@ -309,7 +324,7 @@ KHMER = AppStrings(
     ffmpeg_missing="រកមិនឃើញ",
     deno_ready="រួចរាល់",
     deno_missing="រកមិនឃើញ",
-    version_label="KHUN Download Manager v3.0.0",
+    version_label="KHUN Download Manager v4.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC រក្សាគុណភាពដើមដោយស្វ័យប្រវត្តិ",
     playlist_title="បទក្នុង Playlist",
@@ -409,6 +424,20 @@ KHMER = AppStrings(
     refresh_link_title="ប្ដូរ Link ថ្មី (រក្សាភាគរយទាញយក)",
     refresh_link_hint="បិទភ្ជាប់ Link ថ្មីដែលមិនទាន់ផុតកំណត់៖",
     speed_graph_label="ល្បឿនទាញយកផ្ទាល់",
+    bridge_ask_label="សួរជម្រើស Quality មុនទាញយកពី Browser Extension (ដូច IDM)",
+    ext_wizard_btn="Extension Setup Wizard",
+    ext_wizard_title="ដំឡើង KHUN Browser Extension",
+    ext_wizard_body="១. បើក chrome://extensions ឬ edge://extensions\n២. បើក Developer mode\n៣. ចុច Load unpacked រួចជ្រើសថត browser_extension\n\n* Native Messaging Auto-Pair ត្រូវបានចុះឈ្មោះក្នុង Setup.exe ដោយស្វ័យប្រវត្តិ (មិនបាច់ Copy Token ទេ!)",
+    ext_test_btn="សាកល្បងតភ្ជាប់ Bridge",
+    update_ytdlp_btn="អាប់ដេត yt-dlp.exe (Stable/Nightly)",
+    updating_ytdlp="កំពុងអាប់ដេត yt-dlp...",
+    ytdlp_updated_msg="បានអាប់ដេត yt-dlp ទៅ {ver}",
+    live_rec_btn="ថត Live Stream",
+    live_rec_title="ថតវីដេអូ Live Stream (.m3u8 / YouTube Live / Twitch)",
+    live_rec_start="ចាប់ផ្តើមថត",
+    live_rec_stop="បញ្ឈប់ & រក្សាទុក",
+    playlist_max_label="ចំនួនវីដេអូអតិបរមាក្នុង Channel/Playlist (0=ទាំងអស់)",
+    playlist_date_label="ទាញយកតែក្រោយថ្ងៃ (YYYY-MM-DD)",
 )
 
 
@@ -511,7 +540,7 @@ ENGLISH = AppStrings(
     ffmpeg_missing="Not found",
     deno_ready="Ready",
     deno_missing="Not found",
-    version_label="KHUN Download Manager v3.0.0",
+    version_label="KHUN Download Manager v4.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC keeps original lossless quality automatically",
     playlist_title="Playlist Items",
@@ -611,6 +640,20 @@ ENGLISH = AppStrings(
     refresh_link_title="Refresh Expired Link (Keep Resume Progress)",
     refresh_link_hint="Paste a fresh non-expired download URL below:",
     speed_graph_label="Live Speed",
+    bridge_ask_label="Ask quality before starting downloads from Browser Extension (IDM-style)",
+    ext_wizard_btn="Extension Setup Wizard",
+    ext_wizard_title="KHUN Browser Extension Setup",
+    ext_wizard_body="1. Open chrome://extensions or edge://extensions\n2. Enable Developer mode\n3. Click Load unpacked and select the browser_extension folder\n\n* Native Messaging Auto-Pair is registered automatically by Setup.exe (no manual Token copy needed!)",
+    ext_test_btn="Test Bridge Connection",
+    update_ytdlp_btn="Update yt-dlp.exe (Stable/Nightly)",
+    updating_ytdlp="Updating yt-dlp...",
+    ytdlp_updated_msg="Updated yt-dlp to {ver}",
+    live_rec_btn="Record Live Stream",
+    live_rec_title="Live Stream Recorder (.m3u8 / YouTube Live / Twitch)",
+    live_rec_start="Start Recording",
+    live_rec_stop="Stop & Save MP4",
+    playlist_max_label="Max Channel/Playlist videos (0 = all)",
+    playlist_date_label="Only after date (YYYY-MM-DD)",
 )
 
 

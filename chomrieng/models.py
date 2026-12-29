@@ -459,6 +459,9 @@ class AppSettings:
     browser_bridge_enabled: bool = True
     browser_bridge_port: int = 17890
     bridge_token: str = ""
+    bridge_ask_before_download: bool = True
+    playlist_max_items: int = 0
+    playlist_date_after: str = ""
     cookies_file: str = ""
     cookies_browser: str = ""
     speed_limit: str = ""
@@ -507,6 +510,9 @@ class AppSettings:
             "browser_bridge_enabled": self.browser_bridge_enabled,
             "browser_bridge_port": max(1024, min(65535, int(self.browser_bridge_port or 17890))),
             "bridge_token": self.bridge_token,
+            "bridge_ask_before_download": self.bridge_ask_before_download,
+            "playlist_max_items": max(0, int(self.playlist_max_items or 0)),
+            "playlist_date_after": self.playlist_date_after,
             "cookies_file": self.cookies_file,
             "cookies_browser": self.cookies_browser,
             "speed_limit": self.speed_limit,
@@ -551,6 +557,11 @@ class AppSettings:
             port = 17890
         port = max(1024, min(65535, port))
 
+        try:
+            pl_max = max(0, int(data.get("playlist_max_items") or 0))
+        except Exception:
+            pl_max = 0
+
         return cls(
             default_format=safe_enum(AudioFormat, data.get("default_format"), AudioFormat.MP3),
             default_quality=safe_enum(AudioQuality, data.get("default_quality"), AudioQuality.KBPS_320),
@@ -583,6 +594,9 @@ class AppSettings:
             browser_bridge_enabled=bool(data.get("browser_bridge_enabled", True)),
             browser_bridge_port=port,
             bridge_token=str(data.get("bridge_token") or ""),
+            bridge_ask_before_download=bool(data.get("bridge_ask_before_download", True)),
+            playlist_max_items=pl_max,
+            playlist_date_after=str(data.get("playlist_date_after") or "").strip(),
             cookies_file=str(data.get("cookies_file", "")),
             cookies_browser=str(data.get("cookies_browser", "")),
             speed_limit=str(data.get("speed_limit", "")),

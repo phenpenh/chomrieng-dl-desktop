@@ -46,17 +46,26 @@
     return btn;
   }
 
+  function reportUrl(url) {
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    chrome.runtime.sendMessage({
+      type: "REPORT_VIDEO",
+      url,
+      title: document.title || "",
+      referer: location.href,
+    }).catch(() => {});
+  }
+
+  window.addEventListener("message", (event) => {
+    const d = event && event.data;
+    if (d && d.source === "KHUN_MAIN_SNIFFER" && d.url) {
+      reportUrl(d.url);
+    }
+  });
+
   function scanVideos() {
     document.querySelectorAll("video, video source").forEach((el) => {
-      const src = el.currentSrc || el.getAttribute("src") || "";
-      if (/^https?:\/\//i.test(src)) {
-        chrome.runtime.sendMessage({
-          type: "REPORT_VIDEO",
-          url: src,
-          title: document.title || "",
-          referer: location.href,
-        }).catch(() => {});
-      }
+      reportUrl(el.currentSrc || el.getAttribute("src") || "");
     });
   }
 

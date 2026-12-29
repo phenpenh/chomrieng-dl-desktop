@@ -274,7 +274,7 @@ def test_khun_v2_rebrand_categories_and_direct_url_detection():
     from chomrieng.models import FileCategory, classify_file_category, is_direct_file_url
 
     assert APP_NAME == "KHUN Download Manager"
-    assert APP_VERSION == "3.0.0"
+    assert APP_VERSION == "4.0.0"
 
     assert is_direct_file_url("https://example.com/files/archive.zip")
     assert is_direct_file_url("https://cdn.example.org/videos/movie.mp4?token=1")
@@ -458,5 +458,34 @@ def test_v3_settings_roundtrip(tmp_path: Path):
     assert loaded.ytdlp_channel == "nightly"
     assert loaded.browser_bridge_port == 18999
     assert loaded.bridge_token == "tok_abc"
+
+
+def test_v4_error_assistant_cli_and_native_host(tmp_path: Path):
+    from chomrieng.error_helper import diagnose_download_error
+    from main import _parse_cli_launch
+    import khun_native_host
+
+    assert diagnose_download_error("HTTP Error 403: Forbidden").suggested_action == "headers"
+    assert diagnose_download_error("Sign in to confirm you're not a bot").suggested_action == "cookies"
+    assert diagnose_download_error("DRM Widevine protected").code == "drm"
+    assert diagnose_download_error("HTTP 410 Gone expired").suggested_action == "refresh_link"
+    assert diagnose_download_error("Unsupported URL: foo").suggested_action == "update_nightly"
+
+    u, wiz = _parse_cli_launch(["KHUNDownloadManager.exe", "khundm://download?url=https%3A%2F%2Fexample.com%2Fv.mp4", "--setup-extension"])
+    assert u == "https://example.com/v.mp4"
+    assert wiz is True
+
+    # Native host ping/unknown action smoke test
+    assert khun_native_host.handle_message({"action": "ping"})["ok"] is True
+    assert khun_native_host.handle_message({"action": "bad_op"})["ok"] is False
+
+    storage = Storage(base_dir=tmp_path)
+    s = AppSettings(bridge_ask_before_download=False, playlist_max_items=25, playlist_date_after="2026-01-01")
+    storage.save_settings(s)
+    loaded = storage.load_settings()
+    assert loaded.bridge_ask_before_download is False
+    assert loaded.playlist_max_items == 25
+    assert loaded.playlist_date_after == "2026-01-01"
+
 
 

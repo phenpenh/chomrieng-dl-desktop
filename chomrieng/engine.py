@@ -92,6 +92,123 @@ def find_js_runtimes() -> dict[str, dict]:
     return {}
 
 
+def sidecar_ytdlp_path() -> Path:
+    from .storage import app_data_dir
+
+    bin_name = "yt-dlp.exe" if sys.platform == "win32" else "yt-dlp"
+    folder = app_data_dir() / "bin"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / bin_name
+
+
+def get_sidecar_ytdlp_version() -> str:
+    exe = sidecar_ytdlp_path()
+    if not exe.is_file():
+        return ""
+    try:
+        kwargs: dict = {"capture_output": True, "text": True, "timeout": 8, "check": False}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run([str(exe), "--version"], **kwargs)
+        if res.returncode == 0:
+            return (res.stdout or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def update_sidecar_ytdlp(channel: str = "stable") -> tuple[Path, str]:
+    """Download latest official yt-dlp binary (stable or nightly) into user app data folder."""
+    import os
+    import requests
+
+    is_nightly = (channel or "").lower() == "nightly"
+    repo = "yt-dlp/yt-dlp-nightly-builds" if is_nightly else "yt-dlp/yt-dlp"
+    asset_name = "yt-dlp.exe" if sys.platform == "win32" else "yt-dlp"
+    url = f"https://github.com/{repo}/releases/latest/download/{asset_name}"
+    dest = sidecar_ytdlp_path()
+    tmp = dest.with_suffix(dest.suffix + ".tmp")
+    with requests.get(url, stream=True, timeout=60) as resp:
+        resp.raise_for_status()
+        with tmp.open("wb") as fh:
+            for chunk in resp.iter_content(chunk_size=128 * 1024):
+                if chunk:
+                    fh.write(chunk)
+    tmp.replace(dest)
+    if sys.platform != "win32":
+        os.chmod(dest, 0o755)
+    ver = get_sidecar_ytdlp_version() or channel
+    return dest, ver
+
+
+def record_live_stream(
+    url: str,
+    output_dir: str | Path,
+    cancel_event: threading.Event,
+    title: str = "live_stream",
+    referer: str = "",
+    user_agent: str = "",
+) -> tuple[str, int]:
+    """Record a live HLS/HTTP video stream cleanly into a playable fragmented MP4 until cancelled."""
+    import time as _time
+
+    ffmpeg_loc = find_ffmpeg_dir()
+    if not ffmpeg_loc:
+        raise RuntimeError("FFmpeg not found.")
+    ffmpeg_exe = str(Path(ffmpeg_loc) / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"))
+    out_folder = Path(output_dir)
+    out_folder.mkdir(parents=True, exist_ok=True)
+    stem = sanitize_filename(f"{title}_{_time.strftime('%Y%m%d_%H%M%S')}")
+    dest = _unique_destination(out_folder, stem, "mp4")
+
+    cmd = [ffmpeg_exe, "-y"]
+    headers_lines: list[str] = []
+    if referer.strip():
+        headers_lines.append(f"Referer: {referer.strip()}")
+    if user_agent.strip():
+        headers_lines.append(f"User-Agent: {user_agent.strip()}")
+    if headers_lines:
+        cmd.extend(["-headers", "\r\n".join(headers_lines) + "\r\n"])
+    cmd.extend([
+        "-i", url,
+        "-c", "copy",
+        "-bsf:a", "aac_adtstoasc",
+        "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+        str(dest),
+    ])
+    kwargs: dict = {
+        "stdin": subprocess.PIPE,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.PIPE,
+    }
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.Popen(cmd, **kwargs)
+    try:
+        while proc.poll() is None:
+            if cancel_event.wait(0.35):
+                try:
+                    if proc.stdin:
+                        proc.stdin.write(b"q\n")
+                        proc.stdin.flush()
+                except Exception:
+                    pass
+                try:
+                    proc.wait(timeout=6)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                break
+    finally:
+        if proc.stdin:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+    if not dest.is_file() or dest.stat().st_size == 0:
+        raise RuntimeError("No live video data was captured.")
+    return str(dest), dest.stat().st_size
+
+
 def extract_url(text: str) -> str | None:
     raw = (text or "").strip()
     if not raw:
@@ -464,6 +581,8 @@ class YtDlpEngine:
         origin: str = "",
         cookie_header: str = "",
         use_impersonate: bool = True,
+        playlist_max_items: int = 0,
+        date_after: str = "",
     ) -> PlaylistInfo:
         import yt_dlp
 
@@ -540,6 +659,12 @@ class YtDlpEngine:
             opts["js_runtimes"] = self.js_runtimes
         if proxy_url and proxy_url.strip():
             opts["proxy"] = proxy_url.strip()
+        if playlist_mode and playlist_max_items and int(playlist_max_items) > 0:
+            opts["playlistend"] = int(playlist_max_items)
+        if playlist_mode and date_after and date_after.strip():
+            clean_da = date_after.strip().replace("-", "")
+            if clean_da.isdigit() and len(clean_da) == 8:
+                opts["dateafter"] = clean_da
         apply_cookie_opts(opts, cookies_file, cookies_browser)
         apply_header_opts(opts, referer, user_agent, origin, cookie_header)
         apply_impersonate_opts(opts, use_impersonate)

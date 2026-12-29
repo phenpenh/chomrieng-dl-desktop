@@ -11,13 +11,20 @@
       <span class="dot" id="statusDot"></span>
       <strong>KHUN Download Manager</strong>
     </div>
-    <span class="ver">v3.0.0</span>
+    <span class="ver" id="verLabel">v4.0.0</span>
   </header>
+
+  <div class="sub" id="pairStatus" style="margin-bottom:8px;">Checking Desktop bridge...</div>
 
   <section class="page-actions">
     <button id="sendPageVideo" class="primary">⬇ Download Page Video</button>
     <button id="sendPageAudio" class="secondary">♪ Audio</button>
   </section>
+
+  <label style="display:flex;align-items:center;gap:6px;margin-bottom:10px;font-size:12px;color:#cbd5e1;cursor:pointer;">
+    <input id="autoIntercept" type="checkbox" />
+    Auto-intercept browser downloads (.zip, .exe, .mp4...)
+  </label>
 
   <section class="list-wrap">
     <h3>Detected Streams &amp; Files</h3>
@@ -25,9 +32,9 @@
   </section>
 
   <details class="cfg">
-    <summary>Bridge Settings</summary>
+    <summary>Manual Bridge Settings (Optional)</summary>
     <label>Port <input id="portInput" type="number" value="17890" /></label>
-    <label>Token (from Desktop Settings) <input id="tokenInput" type="text" placeholder="Paste bridge token..." /></label>
+    <label>Token (auto-paired via Native Host) <input id="tokenInput" type="text" placeholder="Auto-filled if installed..." /></label>
     <button id="saveCfg" class="secondary small">Save</button>
   </details>
 

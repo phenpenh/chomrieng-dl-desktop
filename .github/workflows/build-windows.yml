@@ -59,25 +59,20 @@ jobs:
         shell: pwsh
         run: |
           $readme = @"
-          KHUN Download Manager v3.0.0 (Windows x64)
-          ------------------------------------------
+          KHUN Download Manager v4.0.0 (Windows x64 — All-in-One)
+          -------------------------------------------------------
           1. Keep all files inside this folder together.
           2. Double-click KHUNDownloadManager.exe to launch.
-          3. If Windows SmartScreen appears, click 'More info' -> 'Run anyway'.
-          4. Saves Music to Music\KHUN, Videos to Videos\KHUN\<Website>, and Files to Downloads\KHUN.
-          5. v3.0.0 includes ALL Phase 3-5 upgrades:
-             - Custom HTTP headers (Referer, User-Agent, Origin, Cookie) for anti-403 sites
-             - TLS Browser Impersonation (curl_cffi) + gallery-dl fallback + HLS M3U8 parser
-             - Companion Chrome/Edge/Brave Extension (browser_extension\) + Localhost Bridge
-             - Refresh Expired Link (keeps resume progress)
-             - Live Speed Graph, Site Subfolder Rules, SponsorBlock & Auto-Updater
+          3. Browser Extension Companion is included inside browser_extension\.
+          4. Use KHUN-Download-Manager-Setup-v4.0.0.exe to auto-register Native Messaging
+             (zero manual Token copy!), khundm:// protocol handler, and Extension Setup Wizard.
           "@
           Set-Content -Path "dist\KHUNDownloadManager\HOW_TO_RUN.txt" -Value $readme -Encoding UTF8
           if (-not (Test-Path "dist\KHUNDownloadManager\browser_extension")) {
             Copy-Item -Path "browser_extension" -Destination "dist\KHUNDownloadManager\browser_extension" -Recurse -Force
           }
           Compress-Archive -Path "dist\KHUNDownloadManager\*" -DestinationPath "KHUN-Download-Manager-Windows-x64.zip" -Force
-          Compress-Archive -Path "browser_extension\*" -DestinationPath "KHUN-Browser-Extension-v3.0.0.zip" -Force
+          Compress-Archive -Path "browser_extension\*" -DestinationPath "KHUN-Browser-Extension-v4.0.0.zip" -Force
 
       - name: Build Windows Installer (Setup.exe) with Inno Setup
         shell: pwsh
@@ -93,33 +88,35 @@ jobs:
             }
           }
           & $iscc installer.iss
-          Get-Item installer_out\KHUN-Download-Manager-Setup-v3.0.0.exe | Select-Object Name, Length
+          Get-Item installer_out\KHUN-Download-Manager-Setup-v4.0.0.exe | Select-Object Name, Length
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: KHUN-Download-Manager-v3.0.0
+          name: KHUN-Download-Manager-v4.0.0
           path: |
             KHUN-Download-Manager-Windows-x64.zip
-            KHUN-Browser-Extension-v3.0.0.zip
-            installer_out\KHUN-Download-Manager-Setup-v3.0.0.exe
+            KHUN-Browser-Extension-v4.0.0.zip
+            installer_out\KHUN-Download-Manager-Setup-v4.0.0.exe
           retention-days: 30
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0.0
-          name: "KHUN Download Manager v3.0.0 (Windows)"
+          tag_name: v4.0.0
+          name: "KHUN Download Manager v4.0.0 (All-in-One Windows)"
           body: |
-            ### New in v3.0.0 — KHUN Download Manager (Phases 3, 4 & 5)
-            - **Anti-403 Universal Capture:** Custom `Referer`, `User-Agent`, `Origin`, and `Cookie` header forwarding for `yt-dlp` and direct HTTP downloads.
-            - **TLS Impersonation (`curl_cffi`) + `gallery-dl` Fallback + HLS `.m3u8` Master Variant Inspector.**
-            - **KHUN Browser Extension Companion (`KHUN-Browser-Extension-v3.0.0.zip`):** Manifest V3 extension for Chrome/Edge/Brave with floating video button, stream sniffer, cookie/header capture, and secure `127.0.0.1` Bridge Token sync.
-            - **Refresh Expired Link:** Replace expired CDN URLs without losing `.khunpart` resume progress.
-            - **Power UX:** Real-time Electric Blue–Purple **Speed Graph**, **Per-Website Subfolder Routing** (`Videos/KHUN/TikTok`, `YouTube`, etc.), **SponsorBlock**, and fixed GitHub Release auto-update status message.
+            ### New in v4.0.0 — Phases 6 & 7 (All-in-One Installer + Pro Video Capture)
+            - **All-in-One `Setup.exe`:** Bundles Desktop App + FFmpeg + Deno + `curl_cffi` + `gallery-dl` + **Browser Extension Companion (`browser_extension/`)** + **`khun_native_host.exe`** in ONE installer!
+            - **Zero-Config Native Messaging Host:** Auto-pairs the extension with Chrome/Edge/Brave/Firefox (no manual Token copy needed!) and auto-launches KHUN Desktop when closed.
+            - **`khundm://` Protocol Handler** + **1-Click Browser Extension Setup Wizard**.
+            - **MAIN-World `fetch`/`XHR` Interceptor (`inject.js`):** Captures dynamically-signed `.m3u8`/`.mpd`/`.mp4` URLs before players wrap them in `blob:`.
+            - **Optional Auto-Intercept Browser Downloads** (`chrome.downloads.onCreated`) + **IDM-style Confirmation Dialog**.
+            - **Sidecar `yt-dlp.exe` Live Updater** (Stable/Nightly inside Windows without reinstalling Setup.exe!).
+            - **Live Stream Recorder** (`.m3u8` / YouTube Live / Twitch → playable MP4), **Batch Channel/Playlist Limits**, and **Smart Khmer/English Error Assistant**.
           files: |
             KHUN-Download-Manager-Windows-x64.zip
-            KHUN-Browser-Extension-v3.0.0.zip
-            installer_out\KHUN-Download-Manager-Setup-v3.0.0.exe
+            KHUN-Browser-Extension-v4.0.0.zip
+            installer_out\KHUN-Download-Manager-Setup-v4.0.0.exe
           draft: false
           prerelease: false

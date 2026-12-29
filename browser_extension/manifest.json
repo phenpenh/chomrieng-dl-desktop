@@ -1,23 +1,46 @@
 {
   "manifest_version": 3,
   "name": "KHUN Download Manager Companion",
-  "version": "3.0.0",
-  "description": "Detect videos, HLS/DASH streams, and files on any website and send them with cookies/referer directly to KHUN Download Manager Desktop.",
-  "permissions": ["webRequest", "cookies", "tabs", "storage", "activeTab"],
+  "version": "4.0.0",
+  "description": "Detect videos, HLS/DASH streams, fetch/XHR URLs, and files on any website and auto-pair with KHUN Download Manager Desktop.",
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "permissions": ["webRequest", "cookies", "tabs", "storage", "activeTab", "downloads", "nativeMessaging"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "KHUN Download Manager"
+    "default_title": "KHUN Download Manager",
+    "default_icon": {
+      "16": "icons/16.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
   },
   "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["inject.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
     {
       "matches": ["<all_urls>"],
       "js": ["content.js"],
       "run_at": "document_idle",
       "all_frames": true
     }
-  ]
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "companion@khundm.app",
+      "strict_min_version": "109.0"
+    }
+  }
 }

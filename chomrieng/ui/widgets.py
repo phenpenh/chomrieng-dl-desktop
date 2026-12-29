@@ -3,9 +3,11 @@ from __future__ import annotations
 import threading
 from collections import OrderedDict
 
+from pathlib import Path
+
 import requests
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -1136,5 +1138,126 @@ class RefreshLinkDialog(QDialog):
 
     def values(self) -> tuple[str, str]:
         return self.url_edit.text().strip(), self.referer_edit.text().strip()
+
+
+class ExtensionSetupDialog(QDialog):
+    """1-click guided setup for the bundled KHUN Browser Extension."""
+
+    def __init__(
+        self,
+        parent: QWidget,
+        ext_dir: Path | None,
+        bridge_url: str,
+        bridge_token: str,
+        strings: AppStrings,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(strings.ext_wizard_title)
+        self.setMinimumWidth(520)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(12)
+
+        body = QLabel(strings.ext_wizard_body)
+        body.setWordWrap(True)
+        layout.addWidget(body)
+
+        if ext_dir is not None:
+            path_lbl = QLineEdit(str(ext_dir))
+            path_lbl.setReadOnly(True)
+            layout.addWidget(path_lbl)
+
+        self.status_lbl = QLabel(f"Bridge: {bridge_url}")
+        self.status_lbl.setObjectName("MutedText")
+        layout.addWidget(self.status_lbl)
+
+        row1 = QHBoxLayout()
+        btn_chrome = QPushButton("Open chrome://extensions")
+        btn_chrome.setObjectName("SecondaryBtn")
+        btn_chrome.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("chrome://extensions")))
+        btn_edge = QPushButton("Open edge://extensions")
+        btn_edge.setObjectName("SecondaryBtn")
+        btn_edge.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("edge://extensions")))
+        btn_folder = QPushButton(strings.open_ext_folder_btn)
+        btn_folder.setObjectName("PrimaryBtn")
+        btn_folder.setEnabled(ext_dir is not None and ext_dir.is_dir())
+        btn_folder.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(ext_dir))) if ext_dir else None
+        )
+        row1.addWidget(btn_chrome)
+        row1.addWidget(btn_edge)
+        row1.addWidget(btn_folder)
+        layout.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        btn_copy = QPushButton(strings.copy_token_btn)
+        btn_copy.setObjectName("SecondaryBtn")
+        btn_copy.clicked.connect(lambda: (QGuiApplication.clipboard().setText(bridge_token), self.status_lbl.setText(strings.token_copied)))
+        btn_test = QPushButton(strings.ext_test_btn)
+        btn_test.setObjectName("SecondaryBtn")
+        btn_test.clicked.connect(lambda: self._test_bridge(bridge_url))
+        btn_close = QPushButton(strings.cancel)
+        btn_close.setObjectName("SecondaryBtn")
+        btn_close.clicked.connect(self.accept)
+        row2.addWidget(btn_copy)
+        row2.addWidget(btn_test)
+        row2.addStretch(1)
+        row2.addWidget(btn_close)
+        layout.addLayout(row2)
+
+    def _test_bridge(self, bridge_url: str) -> None:
+        import requests
+
+        try:
+            r = requests.get(f"{bridge_url}/health", timeout=3)
+            if r.ok:
+                data = r.json()
+                self.status_lbl.setText(f"✓ Connected: {data.get('app')} v{data.get('version')}")
+            else:
+                self.status_lbl.setText(f"HTTP {r.status_code}")
+        except Exception as exc:
+            self.status_lbl.setText(f"Offline: {exc}")
+
+
+class LiveRecorderDialog(QDialog):
+    """Input dialog for starting a live HLS/HTTP stream recording."""
+
+    def __init__(self, parent: QWidget, strings: AppStrings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(strings.live_rec_title)
+        self.setMinimumWidth(500)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(10)
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("https://.../live.m3u8")
+        self.title_edit = QLineEdit()
+        self.title_edit.setPlaceholderText("Live Stream Title")
+        self.ref_edit = QLineEdit()
+        self.ref_edit.setPlaceholderText(strings.referer_label)
+        layout.addWidget(QLabel(strings.live_rec_title))
+        layout.addWidget(self.url_edit)
+        layout.addWidget(self.title_edit)
+        layout.addWidget(self.ref_edit)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        c_btn = QPushButton(strings.cancel)
+        c_btn.setObjectName("SecondaryBtn")
+        c_btn.clicked.connect(self.reject)
+        ok_btn = QPushButton(strings.live_rec_start)
+        ok_btn.setObjectName("PrimaryBtn")
+        ok_btn.clicked.connect(self.accept)
+        btns.addWidget(c_btn)
+        btns.addWidget(ok_btn)
+        layout.addLayout(btns)
+
+    def values(self) -> tuple[str, str, str]:
+        return (
+            self.url_edit.text().strip(),
+            self.title_edit.text().strip() or "live_stream",
+            self.ref_edit.text().strip(),
+        )
+
 
 
