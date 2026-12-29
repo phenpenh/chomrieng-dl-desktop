@@ -13,15 +13,24 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
+from .direct_dl import DirectDownloadPaused, download_direct_file, probe_direct_url
 from .lyrics import save_lrc_for_audio
 from .models import (
     AudioFormat,
     DownloadedTrack,
     DownloadTask,
+    FormatOption,
+    MediaMode,
     PlaylistInfo,
     SearchFilter,
     TrackItem,
+    VideoQuality,
+    default_downloads_root,
+    default_music_dir,
+    default_videos_dir,
     format_duration,
+    format_file_size,
+    is_direct_file_url,
     parse_speed_limit_bytes,
     parse_time_seconds,
     render_filename_template,
@@ -37,7 +46,7 @@ _DEST_LOCK = threading.Lock()
 
 
 class DownloadCancelled(Exception):
-    """Raised when the user cancels an active download."""
+    """Raised when the user cancels or pauses an active download."""
 
 
 def _candidate_bin_dirs() -> list[Path]:
@@ -96,14 +105,14 @@ def extract_url(text: str) -> str | None:
 
 
 def extract_all_urls(text: str) -> list[str]:
-    """Extract all unique YouTube / YouTube Music URLs from multi-line or dropped text."""
+    """Extract all unique HTTP/HTTPS URLs from multi-line or dropped text."""
     if not text:
         return []
     found: list[str] = []
     seen: set[str] = set()
     for token in re.split(r"[\s\r\n]+", text):
         url = extract_url(token)
-        if url and ("youtube.com" in url.lower() or "youtu.be" in url.lower()):
+        if url and url.lower().startswith(("http://", "https://")):
             if url not in seen:
                 seen.add(url)
                 found.append(url)
@@ -322,20 +331,49 @@ class YtDlpEngine:
         raw_url: str,
         cookies_file: str = "",
         cookies_browser: str = "",
+        proxy_url: str = "",
     ) -> PlaylistInfo:
         import yt_dlp
 
         clean_url = normalize_url(raw_url)
         if not clean_url:
-            raise RuntimeError("Invalid YouTube / YouTube Music link.")
+            raise RuntimeError("Invalid URL. Please enter a valid http:// or https:// link.")
+
+        # Direct HTTP/HTTPS file link (zip, pdf, apk, mp4 direct, etc.)
+        if is_direct_file_url(clean_url):
+            try:
+                fname, total_bytes, _ = probe_direct_url(clean_url, proxy_url=proxy_url)
+            except Exception:
+                parsed = urllib.parse.urlparse(clean_url)
+                fname = Path(urllib.parse.unquote(parsed.path)).name or "download.bin"
+                total_bytes = 0
+            host = (urllib.parse.urlparse(clean_url).hostname or "Direct Link").replace("www.", "")
+            item = TrackItem(
+                id=f"direct_{abs(hash(clean_url))}",
+                title=fname,
+                artist=host,
+                album=format_file_size(total_bytes) if total_bytes > 0 else "Direct File",
+                url=clean_url,
+                site_name=host,
+                is_direct_file=True,
+            )
+            return PlaylistInfo(
+                id=item.id,
+                title=item.title,
+                author=host,
+                url=clean_url,
+                tracks=[item],
+            )
 
         playlist_mode = is_playlist_url(clean_url)
+        host = (urllib.parse.urlparse(clean_url).hostname or "").replace("www.", "")
 
         if not playlist_mode:
             vid = extract_video_id(clean_url)
             if vid:
                 quick = _fetch_oembed(clean_url)
                 if quick is not None:
+                    quick.site_name = "YouTube"
                     return PlaylistInfo(
                         id=quick.id,
                         title=quick.title,
@@ -344,7 +382,7 @@ class YtDlpEngine:
                         thumbnail_url=quick.thumbnail_url,
                         tracks=[quick],
                     )
-                clean_url = f"https://music.youtube.com/watch?v={vid}"
+                clean_url = f"https://www.youtube.com/watch?v={vid}"
 
         opts: dict = {
             "quiet": True,
@@ -357,6 +395,8 @@ class YtDlpEngine:
         }
         if self.js_runtimes:
             opts["js_runtimes"] = self.js_runtimes
+        if proxy_url and proxy_url.strip():
+            opts["proxy"] = proxy_url.strip()
         apply_cookie_opts(opts, cookies_file, cookies_browser)
 
         with yt_dlp.YoutubeDL(opts) as ydl:
@@ -365,7 +405,8 @@ class YtDlpEngine:
         entries = info.get("entries")
         if entries:
             tracks: list[TrackItem] = []
-            playlist_title = str(info.get("title") or "YouTube Music Playlist")
+            playlist_title = str(info.get("title") or "Playlist")
+            site = str(info.get("extractor_key") or host or "Web")
             for entry in entries:
                 if not isinstance(entry, dict):
                     continue
@@ -373,15 +414,16 @@ class YtDlpEngine:
                 if item:
                     if not item.album:
                         item.album = playlist_title
+                    item.site_name = site
                     tracks.append(item)
             if not tracks:
-                raise RuntimeError("No playable tracks were found in this playlist.")
+                raise RuntimeError("No playable media items were found in this playlist.")
             thumbs = info.get("thumbnails") or []
             thumb = thumbs[-1].get("url", "") if thumbs else tracks[0].thumbnail_url
             return PlaylistInfo(
                 id=str(info.get("id") or clean_url),
                 title=playlist_title,
-                author=str(info.get("uploader") or info.get("channel") or "YouTube Music"),
+                author=str(info.get("uploader") or info.get("channel") or site),
                 url=clean_url,
                 thumbnail_url=thumb,
                 tracks=tracks,
@@ -389,7 +431,8 @@ class YtDlpEngine:
 
         track = self._entry_to_track(info)
         if not track:
-            raise RuntimeError("Could not read track metadata from URL.")
+            raise RuntimeError("Could not extract media metadata from URL.")
+        track.site_name = str(info.get("extractor_key") or host or "Web")
         return PlaylistInfo(
             id=track.id,
             title=track.title,
@@ -399,9 +442,89 @@ class YtDlpEngine:
             tracks=[track],
         )
 
+    def inspect_formats(
+        self,
+        raw_url: str,
+        cookies_file: str = "",
+        cookies_browser: str = "",
+        proxy_url: str = "",
+    ) -> list[FormatOption]:
+        """Return deduplicated video resolution options with approximate sizes via yt-dlp."""
+        import yt_dlp
+
+        clean_url = normalize_url(raw_url)
+        if not clean_url or is_direct_file_url(clean_url):
+            return []
+        opts: dict = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "skip_download": True,
+            "remote_components": ["ejs:github"],
+        }
+        if self.js_runtimes:
+            opts["js_runtimes"] = self.js_runtimes
+        if proxy_url and proxy_url.strip():
+            opts["proxy"] = proxy_url.strip()
+        apply_cookie_opts(opts, cookies_file, cookies_browser)
+
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(clean_url, download=False) or {}
+
+        formats = info.get("formats") or []
+        best_audio_size = 0
+        for f in formats:
+            if f.get("vcodec") == "none" and f.get("acodec") not in (None, "none"):
+                sz = int(f.get("filesize") or f.get("filesize_approx") or 0)
+                if sz > best_audio_size:
+                    best_audio_size = sz
+
+        by_height: dict[int, FormatOption] = {}
+        for f in formats:
+            vcodec = f.get("vcodec") or "none"
+            if vcodec == "none":
+                continue
+            height = int(f.get("height") or 0)
+            if height <= 0:
+                continue
+            ext = str(f.get("ext") or "mp4")
+            fps = float(f.get("fps") or 0.0)
+            has_audio = (f.get("acodec") or "none") != "none"
+            sz = int(f.get("filesize") or f.get("filesize_approx") or 0)
+            if not has_audio and sz > 0:
+                sz += best_audio_size
+            cur = by_height.get(height)
+            # Prefer mp4/larger known size/higher fps
+            score = (1 if ext == "mp4" else 0, 1 if sz > 0 else 0, int(fps), sz)
+            if cur is not None:
+                cur_score = (1 if cur.ext == "mp4" else 0, 1 if cur.filesize_bytes > 0 else 0, int(cur.fps), cur.filesize_bytes)
+                if score <= cur_score:
+                    continue
+            fps_tag = f" {int(round(fps))}fps" if fps >= 45 else ""
+            sz_tag = f" • ~{format_file_size(sz)}" if sz > 0 else ""
+            label = f"{height}p{fps_tag} ({ext.upper()}){sz_tag}"
+            by_height[height] = FormatOption(
+                format_id=str(f.get("format_id") or ""),
+                label=label,
+                ext=ext,
+                height=height,
+                fps=fps,
+                filesize_bytes=sz,
+                has_video=True,
+                has_audio=has_audio,
+            )
+        return [by_height[h] for h in sorted(by_height.keys(), reverse=True)]
+
     def build_output_dir(self, task: DownloadTask) -> Path:
-        base_dir = Path(task.output_dir or (Path.home() / "Music" / "Chomrieng"))
-        if task.playlist_title and task.playlist_subfolder:
+        if task.output_dir:
+            base_dir = Path(task.output_dir)
+        elif task.media_mode == MediaMode.VIDEO:
+            base_dir = Path(default_videos_dir())
+        elif task.media_mode == MediaMode.FILE:
+            base_dir = Path(default_downloads_root())
+        else:
+            base_dir = Path(default_music_dir())
+        if task.playlist_title and task.playlist_subfolder and task.media_mode != MediaMode.FILE:
             base_dir = base_dir / sanitize_filename(task.playlist_title)
         base_dir.mkdir(parents=True, exist_ok=True)
         return base_dir
@@ -428,10 +551,29 @@ class YtDlpEngine:
         on_progress: Callable[[float, str, str, bool], None],
     ) -> tuple[str, int, str]:
         out_dir = self.build_output_dir(task)
+
+        # Direct HTTP/HTTPS multi-connection file download (no FFmpeg required)
+        if task.media_mode == MediaMode.FILE or task.track.is_direct_file:
+            try:
+                rate_bytes = parse_speed_limit_bytes(task.speed_limit)
+                out_path, size_bytes = download_direct_file(
+                    url=task.track.url,
+                    output_dir=out_dir,
+                    connections=task.direct_connections,
+                    cancel_event=cancel_event,
+                    on_progress=on_progress,
+                    preferred_name=task.track.title if "." in task.track.title else "",
+                    proxy_url=task.proxy_url,
+                    rate_limit_bps=rate_bytes,
+                )
+                return out_path, size_bytes, ""
+            except DirectDownloadPaused as exc:
+                raise DownloadCancelled(str(exc)) from exc
+
         ffmpeg_loc = self.ffmpeg_dir or find_ffmpeg_dir()
         if not ffmpeg_loc:
             raise RuntimeError(
-                "FFmpeg was not found. Please reinstall the full Chomrieng DL bundle or install FFmpeg on PATH."
+                "FFmpeg was not found. Please reinstall the full KHUN Download Manager bundle or install FFmpeg on PATH."
             )
 
         target_url = normalize_url(task.track.url) or task.track.url
@@ -440,6 +582,19 @@ class YtDlpEngine:
             target_url = f"https://www.youtube.com/watch?v={vid}"
 
         js_runtimes = self.js_runtimes or find_js_runtimes()
+
+        # Universal Video Mode (MP4/MKV/WEBM, 4K-360p, optional subtitles)
+        if task.media_mode == MediaMode.VIDEO:
+            out_path, size_bytes = self._run_video_attempt(
+                target_url=target_url,
+                task=task,
+                out_dir=out_dir,
+                ffmpeg_loc=ffmpeg_loc,
+                js_runtimes=js_runtimes,
+                cancel_event=cancel_event,
+                on_progress=on_progress,
+            )
+            return out_path, size_bytes, ""
 
         strategies: list[dict] = [
             {
@@ -496,6 +651,114 @@ class YtDlpEngine:
                 continue
 
         raise RuntimeError(str(last_error) if last_error else "Download failed")
+
+    def _run_video_attempt(
+        self,
+        target_url: str,
+        task: DownloadTask,
+        out_dir: Path,
+        ffmpeg_loc: str,
+        js_runtimes: dict[str, dict],
+        cancel_event: threading.Event,
+        on_progress: Callable[[float, str, str, bool], None],
+    ) -> tuple[str, int]:
+        import yt_dlp
+
+        work_dir = Path(tempfile.mkdtemp(prefix="khun_vid_"))
+        try:
+            ext = task.video_format.value
+            if task.custom_format_id:
+                fmt_selector = f"{task.custom_format_id}+bestaudio/best"
+            elif task.video_quality == VideoQuality.BEST:
+                fmt_selector = f"bestvideo[ext={ext}]+bestaudio/bestvideo+bestaudio/best"
+            else:
+                h = task.video_quality.value
+                fmt_selector = (
+                    f"bestvideo[height<={h}][ext={ext}]+bestaudio[ext=m4a]/"
+                    f"bestvideo[height<={h}]+bestaudio/"
+                    f"best[height<={h}]/best"
+                )
+
+            def progress_hook(d: dict) -> None:
+                if cancel_event.is_set():
+                    raise DownloadCancelled("Download cancelled by user")
+                status = d.get("status")
+                if status == "downloading":
+                    total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                    downloaded = d.get("downloaded_bytes") or 0
+                    pct = (downloaded / total) if total > 0 else 0.0
+                    speed = _clean_ansi(str(d.get("_speed_str") or ""))
+                    eta_sec = d.get("eta")
+                    eta = format_duration(eta_sec) if isinstance(eta_sec, (int, float)) else ""
+                    on_progress(min(max(pct, 0.0), 0.99), speed, eta, False)
+                elif status == "finished":
+                    on_progress(0.95, "", "", True)
+
+            postprocessors: list[dict] = []
+            if task.download_subtitles and task.embed_subtitles and ext in ("mp4", "mkv"):
+                postprocessors.append({"key": "FFmpegEmbedSubtitle"})
+            if task.embed_metadata:
+                postprocessors.append({"key": "FFmpegMetadata", "add_metadata": True})
+
+            ydl_opts: dict = {
+                "format": fmt_selector,
+                "merge_output_format": ext,
+                "noplaylist": True,
+                "outtmpl": str(work_dir / "%(id)s.%(ext)s"),
+                "postprocessors": postprocessors,
+                "ffmpeg_location": ffmpeg_loc,
+                "remote_components": ["ejs:github"],
+                "retries": 3,
+                "fragment_retries": 3,
+                "socket_timeout": 25,
+                "progress_hooks": [progress_hook],
+                "quiet": True,
+                "no_warnings": True,
+                "no_mtime": True,
+                "restrictfilenames": True,
+                "nocolor": True,
+            }
+            if task.download_subtitles:
+                langs = [x.strip() for x in (task.subtitle_lang or "km,en").split(",") if x.strip()]
+                ydl_opts["writesubtitles"] = True
+                ydl_opts["writeautomaticsub"] = True
+                ydl_opts["subtitleslangs"] = langs or ["en"]
+                ydl_opts["subtitlesformat"] = "srt/best"
+            if js_runtimes:
+                ydl_opts["js_runtimes"] = js_runtimes
+            rate_bytes = parse_speed_limit_bytes(task.speed_limit)
+            if rate_bytes:
+                ydl_opts["ratelimit"] = rate_bytes
+            if task.proxy_url and task.proxy_url.strip():
+                ydl_opts["proxy"] = task.proxy_url.strip()
+            apply_cookie_opts(ydl_opts, task.cookies_file, task.cookies_browser)
+
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([target_url])
+
+            if cancel_event.is_set():
+                raise DownloadCancelled("Download cancelled by user")
+
+            expected_ext = f".{ext}".lower()
+            candidates = [p for p in work_dir.iterdir() if p.is_file() and p.suffix.lower() == expected_ext]
+            if not candidates:
+                candidates = [p for p in work_dir.iterdir() if p.is_file() and p.suffix.lower() not in (".srt", ".vtt", ".jpg", ".webp")]
+            if not candidates:
+                raise RuntimeError("Downloaded video file was not found.")
+            source = max(candidates, key=lambda p: p.stat().st_size)
+
+            # Move optional standalone subtitle files beside video
+            stem = self.build_output_stem(task)
+            with _DEST_LOCK:
+                dest = _unique_destination(out_dir, stem, source.suffix.lstrip(".") or ext)
+                shutil.move(str(source), str(dest))
+                if task.download_subtitles and not task.embed_subtitles:
+                    for sub in work_dir.glob("*.srt"):
+                        sub_dest = out_dir / f"{dest.stem}.{sub.suffix.lstrip('.')}"
+                        shutil.move(str(sub), str(sub_dest))
+            return str(dest), dest.stat().st_size
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
 
     def _run_download_attempt(
         self,
@@ -685,6 +948,63 @@ class YtDlpEngine:
         kwargs: dict = {"check": True, "stdout": subprocess.DEVNULL, "stderr": subprocess.PIPE}
         if sys.platform == "win32":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.run(cmd, **kwargs)
+        return str(dest)
+
+    def convert_media_file(
+        self,
+        source_path: str,
+        action: str,
+        start_text: str = "",
+        end_text: str = "",
+    ) -> str:
+        """Run FFmpeg media tool: 'to_mp3', 'trim', 'compress', or 'gif'."""
+        ffmpeg_loc = self.ffmpeg_dir or find_ffmpeg_dir()
+        if not ffmpeg_loc:
+            raise RuntimeError("FFmpeg not found.")
+        ffmpeg_exe = str(Path(ffmpeg_loc) / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"))
+        src = Path(source_path)
+        if not src.is_file():
+            raise RuntimeError("Source file does not exist.")
+        t_start = parse_time_seconds(start_text)
+        t_end = parse_time_seconds(end_text)
+        kwargs: dict = {"check": True, "stdout": subprocess.DEVNULL, "stderr": subprocess.PIPE}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        if action == "to_mp3":
+            dest = _unique_destination(src.parent, sanitize_filename(src.stem), "mp3")
+            cmd = [ffmpeg_exe, "-y", "-i", str(src), "-vn", "-ab", "320k", str(dest)]
+        elif action == "compress":
+            dest = _unique_destination(src.parent, sanitize_filename(f"{src.stem} (720p)"), "mp4")
+            cmd = [
+                ffmpeg_exe, "-y", "-i", str(src),
+                "-vf", "scale=-2:'min(720,ih)'",
+                "-c:v", "libx264", "-crf", "26", "-preset", "veryfast",
+                "-c:a", "aac", "-b:a", "128k",
+                str(dest),
+            ]
+        elif action == "gif":
+            dest = _unique_destination(src.parent, sanitize_filename(f"{src.stem} (clip)"), "gif")
+            cmd = [ffmpeg_exe, "-y", "-i", str(src)]
+            if t_start is not None:
+                cmd.extend(["-ss", str(t_start)])
+            if t_end is not None and (t_start is None or t_end > t_start):
+                cmd.extend(["-to", str(t_end)])
+            else:
+                cmd.extend(["-t", "8"])
+            cmd.extend(["-vf", "fps=12,scale=480:-1:flags=lanczos", str(dest)])
+        elif action == "trim":
+            dest = _unique_destination(src.parent, sanitize_filename(f"{src.stem} (trimmed)"), src.suffix.lstrip("."))
+            cmd = [ffmpeg_exe, "-y", "-i", str(src)]
+            if t_start is not None:
+                cmd.extend(["-ss", str(t_start)])
+            if t_end is not None and (t_start is None or t_end > t_start):
+                cmd.extend(["-to", str(t_end)])
+            cmd.extend(["-c", "copy", str(dest)])
+        else:
+            raise RuntimeError(f"Unknown FFmpeg tool action: {action}")
+
         subprocess.run(cmd, **kwargs)
         return str(dest)
 

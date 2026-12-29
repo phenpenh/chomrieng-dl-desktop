@@ -52,12 +52,15 @@ from ..models import (
     DownloadedTrack,
     DownloadStatus,
     DownloadTask,
+    MediaMode,
     PlaylistInfo,
+    PostAction,
     RepeatMode,
     SearchFilter,
     ThemeMode,
     TrackItem,
     WatchedPlaylist,
+    classify_file_category,
     is_fuzzy_duplicate,
     sanitize_filename,
 )
@@ -76,6 +79,7 @@ from .widgets import (
     FormatDialog,
     ImageCache,
     LyricsDialog,
+    MediaToolsDialog,
     MiniPlayerBar,
     PlaylistDialog,
     TrimDialog,
@@ -87,12 +91,14 @@ class _WorkerSignals(QObject):
     search_done = Signal(int, list, str)
     suggestions_done = Signal(str, list)
     resolve_done = Signal(object, str)
+    formats_inspected = Signal(list, str)
     download_progress = Signal(str, float, str, str, bool)
     download_done = Signal(str, str, int, str, str)
     lyrics_loaded = Signal(str, str)
     update_checked = Signal(object, str)
     installer_downloaded = Signal(str, str, str)
     trim_done = Signal(str, str)
+    tool_done = Signal(str, str)
 
 
 class _FuncTask(QRunnable):
@@ -112,6 +118,7 @@ class MainWindow(QMainWindow):
         self.library: list[DownloadedTrack] = self.storage.load_library()
         self.tasks: list[DownloadTask] = []
         self._cancel_events: dict[str, threading.Event] = {}
+        self._paused_ids: set[str] = set()
         self._active_task_ids: set[str] = set()
         self._search_seq = 0
         self._last_queue_paint = 0.0
@@ -123,6 +130,11 @@ class MainWindow(QMainWindow):
         self._icon_path = icon_path
         self.tray: QSystemTrayIcon | None = None
         self._active_lyrics_dlg: LyricsDialog | None = None
+        self._active_format_dlg: FormatDialog | None = None
+        self._last_sched_fired = ""
+        self._sched_timer = QTimer(self)
+        self._sched_timer.timeout.connect(self._check_schedule)
+        self._sched_timer.start(30_000)
         self.wifi_server = WifiShareServer(lambda: list(self.library))
 
         self.search_client = YouTubeMusicSearchClient()
@@ -397,6 +409,8 @@ class MainWindow(QMainWindow):
         )
 
         self.queue_view.cancel_clicked.connect(self._cancel_task)
+        self.queue_view.pause_clicked.connect(self._pause_task)
+        self.queue_view.resume_clicked.connect(self._resume_task)
         self.queue_view.retry_clicked.connect(self._retry_task)
         self.queue_view.retry_all_clicked.connect(self._retry_all_failed)
         self.queue_view.remove_clicked.connect(self._remove_task)
@@ -408,6 +422,7 @@ class MainWindow(QMainWindow):
         self.library_view.delete_clicked.connect(self._delete_track)
         self.library_view.lyrics_clicked.connect(self._open_lyrics_for_track)
         self.library_view.trim_clicked.connect(self._trim_library_track)
+        self.library_view.tools_clicked.connect(self._open_media_tools)
         self.library_view.wifi_share_clicked.connect(self._open_wifi_share)
         self.library_view.export_m3u8_clicked.connect(self._export_m3u8)
         self.library_view.bulk_edit_clicked.connect(self._bulk_edit_metadata)
@@ -432,12 +447,14 @@ class MainWindow(QMainWindow):
         self.signals.search_done.connect(self._on_search_done)
         self.signals.suggestions_done.connect(self._on_suggestions_done)
         self.signals.resolve_done.connect(self._on_resolve_done)
+        self.signals.formats_inspected.connect(self._on_formats_inspected)
         self.signals.download_progress.connect(self._on_download_progress)
         self.signals.download_done.connect(self._on_download_done)
         self.signals.lyrics_loaded.connect(self._on_lyrics_loaded)
         self.signals.update_checked.connect(self._on_update_checked)
         self.signals.installer_downloaded.connect(self._on_installer_downloaded)
         self.signals.trim_done.connect(self._on_trim_done)
+        self.signals.tool_done.connect(self._on_tool_done)
 
     def _existing_source_ids(self) -> set[str]:
         return {t.source_id for t in self.library if t.source_id}
@@ -570,15 +587,27 @@ class MainWindow(QMainWindow):
         self.search_view.set_loading(True, playlist=is_playlist_url(clean))
         cf = self.settings.cookies_file
         cb = self.settings.cookies_browser
+        px = self.settings.proxy_url
 
         def job() -> None:
             try:
-                info = self.engine.resolve_url(clean, cookies_file=cf, cookies_browser=cb)
+                info = self.engine.resolve_url(clean, cookies_file=cf, cookies_browser=cb, proxy_url=px)
                 self.signals.resolve_done.emit(info, "")
             except Exception as exc:
                 self.signals.resolve_done.emit(None, str(exc))
 
         self.pool.start(_FuncTask(job))
+
+    def _on_formats_inspected(self, options: list, error: str) -> None:
+        dlg = self._active_format_dlg
+        if dlg is None:
+            return
+        if error:
+            dlg.inspect_btn.setEnabled(True)
+            dlg.inspect_btn.setText(get_strings(self.settings.language).inspect_formats)
+            self._show_toast(error)
+            return
+        dlg.set_inspected_formats(options)
 
     def _on_resolve_done(self, info: PlaylistInfo | None, error: str) -> None:
         self.search_view.set_loading(False)
@@ -646,16 +675,20 @@ class MainWindow(QMainWindow):
             self._show_toast(s.batch_imported.format(count=len(urls)))
             new_tasks = [
                 DownloadTask(
-                    track=TrackItem(id=f"batch_{i}_{int(time.time())}", title=u, artist="YouTube Music", url=u),
+                    track=TrackItem(id=f"batch_{i}_{int(time.time())}", title=u, artist="Web", url=u),
                     format=self.settings.default_format,
                     quality=self.settings.default_quality,
+                    media_mode=self.settings.default_media_mode,
+                    video_format=self.settings.default_video_format,
+                    video_quality=self.settings.default_video_quality,
+                    direct_connections=self.settings.direct_connections,
                     embed_thumbnail=self.settings.embed_thumbnail,
                     crop_thumbnail_square=self.settings.crop_thumbnail_square,
                     embed_metadata=self.settings.embed_metadata,
                     fetch_lyrics=self.settings.fetch_lyrics,
                     normalize_audio=self.settings.normalize_audio,
                     filename_template=self.settings.filename_template,
-                    output_dir=self.settings.output_dir,
+                    output_dir=self.settings.video_output_dir if self.settings.default_media_mode == MediaMode.VIDEO else self.settings.output_dir,
                     cookies_file=self.settings.cookies_file,
                     cookies_browser=self.settings.cookies_browser,
                     speed_limit=self.settings.speed_limit,
@@ -681,11 +714,39 @@ class MainWindow(QMainWindow):
     def _open_track_dialog(self, track: TrackItem) -> None:
         s = get_strings(self.settings.language)
         dlg = FormatDialog(self, track, self.settings, s, self.image_cache)
-        if dlg.exec():
+        self._active_format_dlg = dlg
+
+        def on_inspect() -> None:
+            dlg.inspect_btn.setEnabled(False)
+            dlg.inspect_btn.setText(s.inspecting_formats)
+            cf = self.settings.cookies_file
+            cb = self.settings.cookies_browser
+            px = self.settings.proxy_url
+
+            def job() -> None:
+                try:
+                    opts = self.engine.inspect_formats(track.url, cookies_file=cf, cookies_browser=cb, proxy_url=px)
+                    self.signals.formats_inspected.emit(opts, "")
+                except Exception as exc:
+                    self.signals.formats_inspected.emit([], str(exc))
+
+            self.pool.start(_FuncTask(job))
+
+        dlg.inspect_btn.clicked.connect(on_inspect)
+        accepted = dlg.exec()
+        self._active_format_dlg = None
+        if accepted:
             fmt, qual, embed_thumb, crop_sq, embed_meta, fetch_lrc, title, artist, album = (
                 dlg.selected_options()
             )
             norm_audio, trim_start, trim_end = dlg.selected_extra()
+            v2 = dlg.selected_v2()
+            mode: MediaMode = v2["media_mode"]
+            target_dir = (
+                self.settings.video_output_dir
+                if mode == MediaMode.VIDEO
+                else (self.settings.downloads_output_dir if mode == MediaMode.FILE else self.settings.output_dir)
+            )
             edited = TrackItem(
                 id=track.id,
                 title=title,
@@ -695,18 +756,28 @@ class MainWindow(QMainWindow):
                 thumbnail_url=track.thumbnail_url,
                 url=track.url,
                 is_playlist=False,
+                site_name=track.site_name,
+                is_direct_file=track.is_direct_file,
             )
             task = DownloadTask(
                 track=edited,
                 format=fmt,
                 quality=qual,
+                media_mode=mode,
+                video_format=v2["video_format"],
+                video_quality=v2["video_quality"],
+                custom_format_id=v2["custom_format_id"],
+                download_subtitles=v2["download_subtitles"],
+                subtitle_lang=v2["subtitle_lang"],
+                embed_subtitles=v2["embed_subtitles"],
+                direct_connections=self.settings.direct_connections,
                 embed_thumbnail=embed_thumb,
                 crop_thumbnail_square=crop_sq,
                 embed_metadata=embed_meta,
                 fetch_lyrics=fetch_lrc,
                 normalize_audio=norm_audio,
                 filename_template=self.settings.filename_template,
-                output_dir=self.settings.output_dir,
+                output_dir=target_dir,
                 cookies_file=self.settings.cookies_file,
                 cookies_browser=self.settings.cookies_browser,
                 speed_limit=self.settings.speed_limit,
@@ -824,7 +895,11 @@ class MainWindow(QMainWindow):
         task = next((t for t in self.tasks if t.task_id == task_id), None)
         if task is not None:
             if error == "__CANCELLED__":
-                task.status = DownloadStatus.CANCELLED
+                if task_id in self._paused_ids:
+                    self._paused_ids.discard(task_id)
+                    task.status = DownloadStatus.PAUSED
+                else:
+                    task.status = DownloadStatus.CANCELLED
                 task.speed = ""
                 task.eta = ""
             elif error:
@@ -840,6 +915,17 @@ class MainWindow(QMainWindow):
                 task.file_size_bytes = size_bytes
                 task.speed = ""
                 task.eta = ""
+                fmt_label = (
+                    task.video_format.value
+                    if task.media_mode == MediaMode.VIDEO
+                    else (Path(out_path).suffix.lstrip(".").lower() or task.format.value)
+                )
+                qual_label = (
+                    task.video_quality.short_label
+                    if task.media_mode == MediaMode.VIDEO
+                    else ("direct" if task.media_mode == MediaMode.FILE else task.quality.value)
+                )
+                cat = classify_file_category(out_path or fmt_label).value
                 entry = DownloadedTrack(
                     source_id=task.track.id,
                     title=task.track.title,
@@ -847,12 +933,13 @@ class MainWindow(QMainWindow):
                     album=task.track.album or task.playlist_title,
                     duration_sec=task.track.duration_sec,
                     thumbnail_url=task.track.thumbnail_url,
-                    format=task.format.value,
-                    quality=task.quality.value,
+                    format=fmt_label,
+                    quality=qual_label,
                     file_name=Path(out_path).name,
                     file_path=out_path,
                     lyrics_path=lrc_path,
                     file_size_bytes=size_bytes,
+                    category=cat,
                 )
                 self.library = [entry] + [
                     x for x in self.library if x.file_path != entry.file_path
@@ -874,12 +961,76 @@ class MainWindow(QMainWindow):
         self._refresh_strings()
         self._ensure_worker()
 
+        # Run optional post-queue action (Sleep / Shutdown) when all queued & active downloads finish
+        still_busy = any(
+            t.status in (DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.CONVERTING)
+            for t in self.tasks
+        )
+        if not still_busy and not self._active_task_ids and error != "__CANCELLED__":
+            self._run_post_action()
+
+    def _pause_task(self, task_id: str) -> None:
+        task = next((t for t in self.tasks if t.task_id == task_id), None)
+        if task is None:
+            return
+        if task.status == DownloadStatus.QUEUED:
+            task.status = DownloadStatus.PAUSED
+            self.queue_view.set_tasks(self.tasks)
+            self._refresh_strings()
+            return
+        ev = self._cancel_events.get(task_id)
+        if ev is not None:
+            self._paused_ids.add(task_id)
+            ev.set()
+
+    def _resume_task(self, task_id: str) -> None:
+        task = next((t for t in self.tasks if t.task_id == task_id), None)
+        if task and task.status == DownloadStatus.PAUSED:
+            self._paused_ids.discard(task_id)
+            task.status = DownloadStatus.QUEUED
+            task.error_message = ""
+            self.queue_view.set_tasks(self.tasks)
+            self._refresh_strings()
+            self._ensure_worker()
+
+    def _check_schedule(self) -> None:
+        sched = (self.settings.schedule_time or "").strip()
+        if not sched or ":" not in sched:
+            return
+        now_hhmm = time.strftime("%H:%M")
+        today_key = time.strftime("%Y-%m-%d %H:%M")
+        if now_hhmm == sched and today_key != self._last_sched_fired:
+            self._last_sched_fired = today_key
+            changed = False
+            for t in self.tasks:
+                if t.status == DownloadStatus.PAUSED:
+                    t.status = DownloadStatus.QUEUED
+                    changed = True
+            if changed:
+                self.queue_view.set_tasks(self.tasks)
+                self._refresh_strings()
+            self._ensure_worker()
+
+    def _run_post_action(self) -> None:
+        import subprocess
+        import sys
+
+        act = self.settings.post_action
+        if act == PostAction.NONE:
+            return
+        if sys.platform == "win32":
+            if act == PostAction.SHUTDOWN:
+                subprocess.Popen(["shutdown", "/s", "/t", "60"])
+            elif act == PostAction.SLEEP:
+                subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+
     def _cancel_task(self, task_id: str) -> None:
+        self._paused_ids.discard(task_id)
         ev = self._cancel_events.get(task_id)
         if ev is not None:
             ev.set()
         task = next((t for t in self.tasks if t.task_id == task_id), None)
-        if task and task.status == DownloadStatus.QUEUED:
+        if task and task.status in (DownloadStatus.QUEUED, DownloadStatus.PAUSED):
             task.status = DownloadStatus.CANCELLED
             self.queue_view.set_tasks(self.tasks)
             self._refresh_strings()
@@ -925,10 +1076,49 @@ class MainWindow(QMainWindow):
         self.queue_view.set_tasks(self.tasks)
         self._refresh_strings()
 
-    # ---------- Library Tools (Trim / Bulk Edit / M3U8 / Wi-Fi QR Share) ----------
+    # ---------- Library Tools (Trim / FFmpeg Tools / Bulk Edit / M3U8 / Wi-Fi QR Share) ----------
     def _open_wifi_share(self) -> None:
         s = get_strings(self.settings.language)
         WifiShareDialog(self, self.wifi_server, s).exec()
+
+    def _open_media_tools(self, track: DownloadedTrack) -> None:
+        s = get_strings(self.settings.language)
+        dlg = MediaToolsDialog(self, track.title, s)
+        if not dlg.exec():
+            return
+        action, start_txt, end_txt = dlg.selected_tool()
+
+        def job() -> None:
+            try:
+                out_path = self.engine.convert_media_file(track.file_path, action, start_txt, end_txt)
+                self.signals.tool_done.emit(out_path, "")
+            except Exception as exc:
+                self.signals.tool_done.emit("", str(exc))
+
+        self.pool.start(_FuncTask(job))
+
+    def _on_tool_done(self, out_path: str, error: str) -> None:
+        s = get_strings(self.settings.language)
+        if error:
+            QMessageBox.warning(self, s.error_occurred, error)
+            return
+        p = Path(out_path)
+        self._show_toast(f"{s.tool_done}: {p.name}")
+        cat = classify_file_category(str(p)).value
+        entry = DownloadedTrack(
+            source_id=f"tool_{int(time.time())}",
+            title=p.stem,
+            artist="FFmpeg",
+            format=p.suffix.lstrip(".").lower(),
+            quality="0",
+            file_name=p.name,
+            file_path=str(p),
+            file_size_bytes=p.stat().st_size if p.is_file() else 0,
+            category=cat,
+        )
+        self.library = [entry] + self.library
+        self.storage.save_library(self.library)
+        self._sync_library_views()
 
     def _trim_library_track(self, track: DownloadedTrack) -> None:
         s = get_strings(self.settings.language)
@@ -962,6 +1152,7 @@ class MainWindow(QMainWindow):
             file_name=p.name,
             file_path=str(p),
             file_size_bytes=p.stat().st_size if p.is_file() else 0,
+            category=classify_file_category(str(p)).value,
         )
         self.library = [entry] + self.library
         self.storage.save_library(self.library)
@@ -972,12 +1163,12 @@ class MainWindow(QMainWindow):
         if not tracks:
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, s.export_m3u8_btn, "chomrieng-playlist.m3u8", "M3U8 Playlist (*.m3u8)"
+            self, s.export_m3u8_btn, "khun-playlist.m3u8", "M3U8 Playlist (*.m3u8)"
         )
         if not path:
             return
         try:
-            write_m3u8_playlist(path, tracks, title="Chomrieng DL")
+            write_m3u8_playlist(path, tracks, title="KHUN Download Manager")
             self._show_toast(s.m3u8_exported)
         except Exception as exc:
             QMessageBox.warning(self, s.error_occurred, str(exc))

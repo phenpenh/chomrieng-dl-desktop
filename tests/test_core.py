@@ -267,3 +267,121 @@ def test_wifi_share_server_serves_listing(tmp_path: Path):
         assert dl.content == b"fake-mp3-data"
     finally:
         srv.stop()
+
+
+def test_khun_v2_rebrand_categories_and_direct_url_detection():
+    from chomrieng import APP_NAME, APP_VERSION
+    from chomrieng.models import FileCategory, classify_file_category, is_direct_file_url
+
+    assert APP_NAME == "KHUN Download Manager"
+    assert APP_VERSION == "2.0.0"
+
+    assert is_direct_file_url("https://example.com/files/archive.zip")
+    assert is_direct_file_url("https://cdn.example.org/videos/movie.mp4?token=1")
+    assert not is_direct_file_url("https://www.youtube.com/watch?v=4adgQhWKoLk")
+    assert not is_direct_file_url("https://www.tiktok.com/@user/video/12345")
+    assert not is_direct_file_url("https://www.facebook.com/reel/12345")
+
+    assert classify_file_category("clip.mp4") == FileCategory.VIDEO
+    assert classify_file_category("song.flac") == FileCategory.AUDIO
+    assert classify_file_category("report.pdf") == FileCategory.DOCUMENT
+    assert classify_file_category("bundle.7z") == FileCategory.ARCHIVE
+    assert classify_file_category("setup.exe") == FileCategory.PROGRAM
+    assert classify_file_category("mystery.dat") == FileCategory.OTHER
+
+
+def test_khun_v2_settings_and_universal_urls_roundtrip(tmp_path: Path):
+    from chomrieng.models import MediaMode, PostAction, VideoFormat, VideoQuality, clamp_connections
+
+    assert clamp_connections(0) == 1
+    assert clamp_connections(4) == 4
+    assert clamp_connections(99) == 8
+
+    urls = extract_all_urls(
+        "https://www.tiktok.com/@abc/video/123\nhttps://example.com/file.zip\nhttps://youtu.be/4adgQhWKoLk"
+    )
+    assert len(urls) == 3
+
+    storage = Storage(base_dir=tmp_path)
+    s = AppSettings(
+        default_media_mode=MediaMode.VIDEO,
+        default_video_format=VideoFormat.MKV,
+        default_video_quality=VideoQuality.P2160,
+        download_subtitles=True,
+        subtitle_lang="km,en",
+        embed_subtitles=True,
+        direct_connections=8,
+        schedule_time="23:45",
+        post_action=PostAction.SLEEP,
+        video_output_dir=str(tmp_path / "Videos"),
+        downloads_output_dir=str(tmp_path / "Downloads"),
+    )
+    storage.save_settings(s)
+    loaded = storage.load_settings()
+    assert loaded.default_media_mode == MediaMode.VIDEO
+    assert loaded.default_video_format == VideoFormat.MKV
+    assert loaded.default_video_quality == VideoQuality.P2160
+    assert loaded.download_subtitles is True
+    assert loaded.direct_connections == 8
+    assert loaded.schedule_time == "23:45"
+    assert loaded.post_action == PostAction.SLEEP
+
+
+def test_direct_http_segmented_download(tmp_path: Path):
+    import http.server
+    import threading
+    from chomrieng.direct_dl import download_direct_file
+
+    payload = (b"KHUN-DOWNLOAD-MANAGER-2026-" * 30000)  # ~810 KB -> triggers segmented Range download
+
+    class RangeHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Disposition", 'attachment; filename="sample_khun.bin"')
+            self.end_headers()
+
+        def do_GET(self):
+            rng = self.headers.get("Range")
+            if rng and rng.startswith("bytes="):
+                start_s, end_s = rng[6:].split("-", 1)
+                start = int(start_s)
+                end = int(end_s) if end_s else len(payload) - 1
+                chunk = payload[start : end + 1]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                self.wfile.write(chunk)
+            else:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        ev = threading.Event()
+        seen_prog = []
+        out_path, size = download_direct_file(
+            url=f"http://127.0.0.1:{port}/sample_khun.bin",
+            output_dir=tmp_path,
+            connections=4,
+            cancel_event=ev,
+            on_progress=lambda pct, spd, eta, conv: seen_prog.append(pct),
+        )
+        assert size == len(payload)
+        assert Path(out_path).read_bytes() == payload
+        assert seen_prog and max(seen_prog) >= 0.99
+    finally:
+        server.shutdown()
+        server.server_close()
+

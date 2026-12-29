@@ -20,6 +20,8 @@ from .widgets import ArtworkLabel, ImageCache
 
 class QueueView(QWidget):
     cancel_clicked = Signal(str)
+    pause_clicked = Signal(str)
+    resume_clicked = Signal(str)
     retry_clicked = Signal(str)
     retry_all_clicked = Signal()
     remove_clicked = Signal(str)
@@ -192,11 +194,16 @@ class QueueView(QWidget):
         meta.addWidget(a_lbl)
 
         badge_row = QHBoxLayout()
-        badge_text = (
-            f"{task.format.label} {task.quality.short_label}"
-            if task.format.supports_bitrate
-            else task.format.label
-        )
+        if task.media_mode.value == "video":
+            badge_text = f"VIDEO • {task.video_format.label} {task.video_quality.short_label}"
+        elif task.media_mode.value == "file":
+            badge_text = f"FILE • {task.direct_connections}x"
+        else:
+            badge_text = (
+                f"{task.format.label} {task.quality.short_label}"
+                if task.format.supports_bitrate
+                else task.format.label
+            )
         badge = QLabel(badge_text)
         badge.setObjectName("BadgeMint" if task.status == DownloadStatus.COMPLETED else "Badge")
         badge_row.addWidget(badge)
@@ -209,10 +216,23 @@ class QueueView(QWidget):
         row.addLayout(meta, 1)
 
         if task.status in (DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.CONVERTING):
+            p_btn = QPushButton(s.pause_btn)
+            p_btn.setObjectName("SecondaryBtn")
+            p_btn.clicked.connect(lambda _=False, tid=task.task_id: self.pause_clicked.emit(tid))
             c_btn = QPushButton(s.cancel)
             c_btn.setObjectName("SecondaryBtn")
             c_btn.clicked.connect(lambda _=False, tid=task.task_id: self.cancel_clicked.emit(tid))
+            row.addWidget(p_btn)
             row.addWidget(c_btn)
+        elif task.status == DownloadStatus.PAUSED:
+            res_btn = QPushButton(s.resume_btn)
+            res_btn.setObjectName("PrimaryBtn")
+            res_btn.clicked.connect(lambda _=False, tid=task.task_id: self.resume_clicked.emit(tid))
+            rm_btn = QPushButton(s.remove)
+            rm_btn.setObjectName("SecondaryBtn")
+            rm_btn.clicked.connect(lambda _=False, tid=task.task_id: self.remove_clicked.emit(tid))
+            row.addWidget(res_btn)
+            row.addWidget(rm_btn)
         elif task.status in (DownloadStatus.FAILED, DownloadStatus.CANCELLED):
             r_btn = QPushButton(s.retry)
             r_btn.setObjectName("PrimaryBtn")
@@ -224,11 +244,11 @@ class QueueView(QWidget):
             row.addWidget(rm_btn)
         elif task.status == DownloadStatus.COMPLETED:
             done_lbl = QLabel("✓")
-            done_lbl.setStyleSheet("font-size: 20px; font-weight: 700; color: #2DD47E;")
+            done_lbl.setStyleSheet("font-size: 20px; font-weight: 700; color: #2DD4BF;")
             row.addWidget(done_lbl)
         outer.addLayout(row)
 
-        if task.status in (DownloadStatus.DOWNLOADING, DownloadStatus.CONVERTING):
+        if task.status in (DownloadStatus.DOWNLOADING, DownloadStatus.CONVERTING, DownloadStatus.PAUSED):
             pb = QProgressBar()
             pb.setRange(0, 100)
             pb.setValue(int(task.progress * 100))
@@ -239,6 +259,7 @@ class QueueView(QWidget):
             DownloadStatus.QUEUED: s.status_queued,
             DownloadStatus.DOWNLOADING: f"{s.status_downloading} {int(task.progress * 100)}%",
             DownloadStatus.CONVERTING: s.status_converting,
+            DownloadStatus.PAUSED: f"{s.status_paused} {int(task.progress * 100)}%",
             DownloadStatus.COMPLETED: s.status_completed,
             DownloadStatus.FAILED: s.status_failed,
             DownloadStatus.CANCELLED: s.status_cancelled,

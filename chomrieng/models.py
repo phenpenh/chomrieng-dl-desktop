@@ -88,9 +88,86 @@ class DownloadStatus(str, Enum):
     QUEUED = "queued"
     DOWNLOADING = "downloading"
     CONVERTING = "converting"
+    PAUSED = "paused"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class MediaMode(str, Enum):
+    AUDIO = "audio"
+    VIDEO = "video"
+    FILE = "file"
+
+
+class VideoFormat(str, Enum):
+    MP4 = "mp4"
+    MKV = "mkv"
+    WEBM = "webm"
+
+    @property
+    def label(self) -> str:
+        return self.value.upper()
+
+
+class VideoQuality(str, Enum):
+    BEST = "best"
+    P2160 = "2160"
+    P1440 = "1440"
+    P1080 = "1080"
+    P720 = "720"
+    P480 = "480"
+    P360 = "360"
+
+    @property
+    def label(self) -> str:
+        return {
+            VideoQuality.BEST: "Best Available",
+            VideoQuality.P2160: "4K (2160p)",
+            VideoQuality.P1440: "2K (1440p)",
+            VideoQuality.P1080: "Full HD (1080p)",
+            VideoQuality.P720: "HD (720p)",
+            VideoQuality.P480: "SD (480p)",
+            VideoQuality.P360: "360p",
+        }[self]
+
+    @property
+    def short_label(self) -> str:
+        if self == VideoQuality.BEST:
+            return "Best"
+        if self == VideoQuality.P2160:
+            return "4K"
+        if self == VideoQuality.P1440:
+            return "2K"
+        return f"{self.value}p"
+
+
+class FileCategory(str, Enum):
+    ALL = "all"
+    VIDEO = "video"
+    AUDIO = "audio"
+    DOCUMENT = "document"
+    ARCHIVE = "archive"
+    PROGRAM = "program"
+    OTHER = "other"
+
+
+class PostAction(str, Enum):
+    NONE = "none"
+    SLEEP = "sleep"
+    SHUTDOWN = "shutdown"
+
+
+@dataclass
+class FormatOption:
+    format_id: str
+    label: str
+    ext: str
+    height: int = 0
+    fps: float = 0.0
+    filesize_bytes: int = 0
+    has_video: bool = True
+    has_audio: bool = True
 
 
 @dataclass
@@ -104,6 +181,8 @@ class TrackItem:
     thumbnail_url: str = ""
     is_playlist: bool = False
     track_count: int = 0
+    site_name: str = ""
+    is_direct_file: bool = False
 
 
 @dataclass
@@ -143,6 +222,14 @@ class DownloadTask:
     track: TrackItem
     format: AudioFormat = AudioFormat.MP3
     quality: AudioQuality = AudioQuality.KBPS_320
+    media_mode: MediaMode = MediaMode.AUDIO
+    video_format: VideoFormat = VideoFormat.MP4
+    video_quality: VideoQuality = VideoQuality.P1080
+    custom_format_id: str = ""
+    download_subtitles: bool = False
+    subtitle_lang: str = "km,en"
+    embed_subtitles: bool = True
+    direct_connections: int = 4
     embed_thumbnail: bool = True
     crop_thumbnail_square: bool = True
     embed_metadata: bool = True
@@ -187,6 +274,7 @@ class DownloadedTrack:
     thumbnail_url: str = ""
     lyrics_path: str = ""
     file_size_bytes: int = 0
+    category: str = "audio"
     downloaded_at: float = field(default_factory=time.time)
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
@@ -195,6 +283,10 @@ class DownloadedTrack:
 
     @classmethod
     def from_dict(cls, data: dict) -> DownloadedTrack:
+        fp = str(data.get("file_path", ""))
+        cat = str(data.get("category") or "").strip()
+        if not cat:
+            cat = classify_file_category(fp or data.get("format", "mp3")).value
         return cls(
             id=data.get("id", str(uuid.uuid4())),
             source_id=data.get("source_id", ""),
@@ -206,15 +298,70 @@ class DownloadedTrack:
             format=data.get("format", "mp3"),
             quality=data.get("quality", "320"),
             file_name=data.get("file_name", ""),
-            file_path=data.get("file_path", ""),
+            file_path=fp,
             lyrics_path=data.get("lyrics_path", ""),
             file_size_bytes=int(data.get("file_size_bytes", 0) or 0),
+            category=cat,
             downloaded_at=float(data.get("downloaded_at", time.time())),
         )
 
 
 def default_music_dir() -> str:
-    return str(Path.home() / "Music" / "Chomrieng")
+    return str(Path.home() / "Music" / "KHUN")
+
+
+def default_videos_dir() -> str:
+    return str(Path.home() / "Videos" / "KHUN")
+
+
+def default_downloads_root() -> str:
+    return str(Path.home() / "Downloads" / "KHUN")
+
+
+_VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".ts", ".m4v", "mp4", "mkv", "webm"}
+_AUDIO_EXTS = {".mp3", ".m4a", ".flac", ".opus", ".ogg", ".wav", ".aac", "mp3", "m4a", "flac", "opus"}
+_DOC_EXTS = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".epub"}
+_ARCHIVE_EXTS = {".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".iso"}
+_PROGRAM_EXTS = {".exe", ".msi", ".apk", ".dmg", ".deb", ".rpm", ".appimage"}
+_DIRECT_EXTS = _DOC_EXTS | _ARCHIVE_EXTS | _PROGRAM_EXTS | {".mp4", ".mkv", ".webm", ".mov", ".mp3", ".m4a", ".flac", ".wav", ".png", ".jpg", ".jpeg", ".gif"}
+
+
+def classify_file_category(name_or_ext: str) -> FileCategory:
+    low = (name_or_ext or "").lower().strip()
+    ext = Path(low).suffix if "." in low else low
+    if ext in _VIDEO_EXTS:
+        return FileCategory.VIDEO
+    if ext in _AUDIO_EXTS:
+        return FileCategory.AUDIO
+    if ext in _DOC_EXTS:
+        return FileCategory.DOCUMENT
+    if ext in _ARCHIVE_EXTS:
+        return FileCategory.ARCHIVE
+    if ext in _PROGRAM_EXTS:
+        return FileCategory.PROGRAM
+    return FileCategory.OTHER
+
+
+def is_direct_file_url(url: str) -> bool:
+    import urllib.parse
+
+    try:
+        parsed = urllib.parse.urlparse((url or "").strip())
+    except Exception:
+        return False
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    # Skip known streaming site hosts (let yt-dlp extractors handle them)
+    streaming_hosts = (
+        "youtube.com", "youtu.be", "tiktok.com", "facebook.com", "fb.watch",
+        "instagram.com", "twitter.com", "x.com", "vimeo.com", "reddit.com",
+        "dailymotion.com", "bilibili.com", "twitch.tv", "soundcloud.com",
+    )
+    if any(h in host for h in streaming_hosts):
+        return False
+    ext = Path(urllib.parse.unquote(parsed.path)).suffix.lower()
+    return ext in _DIRECT_EXTS
 
 
 def clamp_concurrency(value: object, default: int = 3) -> int:
@@ -225,10 +372,27 @@ def clamp_concurrency(value: object, default: int = 3) -> int:
     return max(1, min(5, n))
 
 
+def clamp_connections(value: object, default: int = 4) -> int:
+    try:
+        n = int(value)  # type: ignore[arg-type]
+    except Exception:
+        n = default
+    return max(1, min(8, n))
+
+
 @dataclass
 class AppSettings:
     default_format: AudioFormat = AudioFormat.MP3
     default_quality: AudioQuality = AudioQuality.KBPS_320
+    default_media_mode: MediaMode = MediaMode.VIDEO
+    default_video_format: VideoFormat = VideoFormat.MP4
+    default_video_quality: VideoQuality = VideoQuality.P1080
+    download_subtitles: bool = False
+    subtitle_lang: str = "km,en"
+    embed_subtitles: bool = True
+    direct_connections: int = 4
+    schedule_time: str = ""
+    post_action: PostAction = PostAction.NONE
     embed_thumbnail: bool = True
     crop_thumbnail_square: bool = True
     embed_metadata: bool = True
@@ -239,7 +403,7 @@ class AppSettings:
     number_playlist_tracks: bool = True
     skip_duplicates: bool = True
     export_m3u8: bool = True
-    clipboard_watch: bool = False
+    clipboard_watch: bool = True
     close_to_tray: bool = True
     cookies_file: str = ""
     cookies_browser: str = ""
@@ -249,6 +413,8 @@ class AppSettings:
     language: AppLanguage = AppLanguage.KHMER
     theme_mode: ThemeMode = ThemeMode.SYSTEM
     output_dir: str = field(default_factory=default_music_dir)
+    video_output_dir: str = field(default_factory=default_videos_dir)
+    downloads_output_dir: str = field(default_factory=default_downloads_root)
     max_concurrent_downloads: int = 3
     search_history: list[str] = field(default_factory=list)
     watched_playlists: list[WatchedPlaylist] = field(default_factory=list)
@@ -258,6 +424,15 @@ class AppSettings:
         return {
             "default_format": self.default_format.value,
             "default_quality": self.default_quality.value,
+            "default_media_mode": self.default_media_mode.value,
+            "default_video_format": self.default_video_format.value,
+            "default_video_quality": self.default_video_quality.value,
+            "download_subtitles": self.download_subtitles,
+            "subtitle_lang": self.subtitle_lang,
+            "embed_subtitles": self.embed_subtitles,
+            "direct_connections": clamp_connections(self.direct_connections),
+            "schedule_time": self.schedule_time,
+            "post_action": self.post_action.value,
             "embed_thumbnail": self.embed_thumbnail,
             "crop_thumbnail_square": self.crop_thumbnail_square,
             "embed_metadata": self.embed_metadata,
@@ -278,6 +453,8 @@ class AppSettings:
             "language": self.language.value,
             "theme_mode": self.theme_mode.value,
             "output_dir": self.output_dir,
+            "video_output_dir": self.video_output_dir,
+            "downloads_output_dir": self.downloads_output_dir,
             "max_concurrent_downloads": clamp_concurrency(self.max_concurrent_downloads),
             "search_history": list(self.search_history[:15]),
             "watched_playlists": [p.to_dict() for p in self.watched_playlists],
@@ -305,6 +482,15 @@ class AppSettings:
         return cls(
             default_format=safe_enum(AudioFormat, data.get("default_format"), AudioFormat.MP3),
             default_quality=safe_enum(AudioQuality, data.get("default_quality"), AudioQuality.KBPS_320),
+            default_media_mode=safe_enum(MediaMode, data.get("default_media_mode"), MediaMode.VIDEO),
+            default_video_format=safe_enum(VideoFormat, data.get("default_video_format"), VideoFormat.MP4),
+            default_video_quality=safe_enum(VideoQuality, data.get("default_video_quality"), VideoQuality.P1080),
+            download_subtitles=bool(data.get("download_subtitles", False)),
+            subtitle_lang=str(data.get("subtitle_lang") or "km,en"),
+            embed_subtitles=bool(data.get("embed_subtitles", True)),
+            direct_connections=clamp_connections(data.get("direct_connections", 4)),
+            schedule_time=str(data.get("schedule_time", "")),
+            post_action=safe_enum(PostAction, data.get("post_action"), PostAction.NONE),
             embed_thumbnail=bool(data.get("embed_thumbnail", True)),
             crop_thumbnail_square=bool(data.get("crop_thumbnail_square", True)),
             embed_metadata=bool(data.get("embed_metadata", True)),
@@ -315,7 +501,7 @@ class AppSettings:
             number_playlist_tracks=bool(data.get("number_playlist_tracks", True)),
             skip_duplicates=bool(data.get("skip_duplicates", True)),
             export_m3u8=bool(data.get("export_m3u8", True)),
-            clipboard_watch=bool(data.get("clipboard_watch", False)),
+            clipboard_watch=bool(data.get("clipboard_watch", True)),
             close_to_tray=bool(data.get("close_to_tray", True)),
             cookies_file=str(data.get("cookies_file", "")),
             cookies_browser=str(data.get("cookies_browser", "")),
@@ -325,6 +511,8 @@ class AppSettings:
             language=safe_enum(AppLanguage, data.get("language"), AppLanguage.KHMER),
             theme_mode=safe_enum(ThemeMode, data.get("theme_mode"), ThemeMode.SYSTEM),
             output_dir=str(data.get("output_dir") or default_music_dir()),
+            video_output_dir=str(data.get("video_output_dir") or default_videos_dir()),
+            downloads_output_dir=str(data.get("downloads_output_dir") or default_downloads_root()),
             max_concurrent_downloads=clamp_concurrency(data.get("max_concurrent_downloads", 3)),
             search_history=history,
             watched_playlists=watched,

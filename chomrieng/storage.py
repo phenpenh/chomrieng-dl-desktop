@@ -15,8 +15,18 @@ def app_data_dir() -> Path:
         base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    folder = base / "ChomriengDL"
+    folder = base / "KHUNDownloadManager"
+    legacy = base / "ChomriengDL"
     folder.mkdir(parents=True, exist_ok=True)
+    if legacy.is_dir():
+        for name in ("settings.json", "library.json"):
+            src = legacy / name
+            dst = folder / name
+            if src.is_file() and not dst.exists():
+                try:
+                    dst.write_bytes(src.read_bytes())
+                except Exception:
+                    pass
     return folder
 
 

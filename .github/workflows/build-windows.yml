@@ -55,22 +55,23 @@ jobs:
       - name: Build portable Windows app with PyInstaller
         run: pyinstaller ChomriengDL.spec --noconfirm
 
-      - name: Package ChomriengDL-Windows-x64.zip
+      - name: Package KHUN-Download-Manager-Windows-x64.zip
         shell: pwsh
         run: |
           $readme = @"
-          Chomrieng DL Desktop v1.2.0 (Windows x64)
-          -----------------------------------------
+          KHUN Download Manager v2.0.0 (Windows x64)
+          ------------------------------------------
           1. Keep all files inside this folder together.
-          2. Double-click ChomriengDL.exe to launch.
+          2. Double-click KHUNDownloadManager.exe to launch.
           3. If Windows SmartScreen appears, click 'More info' -> 'Run anyway'.
-          4. Downloaded songs are saved to Music\Chomrieng by default.
-          5. v1.2.0 adds Synced Karaoke Lyrics, Audio Normalization, Trim/Ringtone Cut,
-             Wi-Fi QR Share to phone, Batch .txt Import, Watch/Sync Playlists, .m3u8 export,
-             Custom Filename Templates, Speed Limit, Proxy, Bulk Metadata Editor & Media Keys!
+          4. Saves Music to Music\KHUN, Videos to Videos\KHUN, and Files to Downloads\KHUN.
+          5. v2.0.0 adds Universal Video Download (1,000+ sites, 4K-360p MP4/MKV/WEBM),
+             Format Inspector, Subtitles, Direct HTTP Multi-Connection Downloads (4-8x,
+             Pause/Resume), Cookies Manager, Clipboard Auto-Detect, Scheduler &
+             Auto-Shutdown, FFmpeg Converter/Trim/Compress/GIF, and Electric Blue-Purple theme!
           "@
-          Set-Content -Path "dist\ChomriengDL\HOW_TO_RUN.txt" -Value $readme -Encoding UTF8
-          Compress-Archive -Path "dist\ChomriengDL\*" -DestinationPath "ChomriengDL-Windows-x64.zip" -Force
+          Set-Content -Path "dist\KHUNDownloadManager\HOW_TO_RUN.txt" -Value $readme -Encoding UTF8
+          Compress-Archive -Path "dist\KHUNDownloadManager\*" -DestinationPath "KHUN-Download-Manager-Windows-x64.zip" -Force
 
       - name: Build Windows Installer (Setup.exe) with Inno Setup
         shell: pwsh
@@ -86,37 +87,34 @@ jobs:
             }
           }
           & $iscc installer.iss
-          Get-Item installer_out\ChomriengDL-Setup-v1.2.0.exe | Select-Object Name, Length
+          Get-Item installer_out\KHUN-Download-Manager-Setup-v2.0.0.exe | Select-Object Name, Length
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ChomriengDL-Windows-v1.2.0
+          name: KHUN-Download-Manager-v2.0.0
           path: |
-            ChomriengDL-Windows-x64.zip
-            installer_out\ChomriengDL-Setup-v1.2.0.exe
+            KHUN-Download-Manager-Windows-x64.zip
+            installer_out\KHUN-Download-Manager-Setup-v2.0.0.exe
           retention-days: 30
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: "Chomrieng DL Desktop v1.2.0 (Windows)"
+          tag_name: v2.0.0
+          name: "KHUN Download Manager v2.0.0 (Windows)"
           body: |
-            ### New in v1.2.0
-            - **Synced Karaoke Lyrics Viewer** (`.lrc` live line highlight + click any line to seek!).
-            - **Audio Normalization** (`loudnorm` EBU R128) for even loudness across tracks.
-            - **Audio Trim / Ringtone Cutter** (trim Start–End during download OR cut directly from Library!).
-            - **Wi-Fi QR Share** (scan QR code on phone to browse & download tracks over local Wi-Fi!).
-            - **Watch / Auto-Sync Playlists** (save playlists & sync only newly added tracks).
-            - **Batch `.txt`/`.csv` Link Import**, **Retry All Failed**, and **Copy Error Log**.
-            - **Custom Filename Template** (`{artist} - {title}`, `{index} - {title}`, `{album}`).
-            - **Smart Fuzzy Duplicate Detection** + **`.m3u8` Playlist Export**.
-            - **Bulk Metadata Editor**, **Speed Limit**, **Proxy URL**, **One-Click Installer Updater**, and **Media Key Shortcuts**.
+            ### New in v2.0.0 — KHUN Download Manager
+            - **Full Rebrand + Electric Blue–Purple Theme** & new high-res vector icon.
+            - **Universal Video Downloader (1,000+ websites):** YouTube, TikTok, Facebook, Instagram, X/Twitter, Vimeo, Reddit, Bilibili, Dailymotion, Twitch, etc.
+            - **Video & Audio Mode:** `MP4 / MKV / WEBM` (`4K / 2K / 1080p / 720p / 480p / 360p`) + `MP3 / M4A / FLAC / OPUS`.
+            - **Format Inspector & Subtitle Downloader** (`.srt` / embed subtitles).
+            - **Direct HTTP/HTTPS Multi-Connection File Downloader (4–8 threads, Pause/Resume)** for `.mp4`, `.mkv`, `.zip`, `.rar`, `.pdf`, `.exe`, etc.
+            - **Smart Folders & Library Categories** (`Videos/KHUN`, `Music/KHUN`, `Downloads/KHUN`).
+            - **Browser Cookies Manager** (`--cookies-from-browser` Chrome/Edge/Firefox/Brave + `cookies.txt`).
+            - **Clipboard Auto-Detect Monitor**, **Download Scheduler & Auto-Shutdown/Sleep**, and **FFmpeg Media Tools** (Convert Video→MP3, Trim, Compress 720p, Export GIF).
           files: |
-            ChomriengDL-Windows-x64.zip
-            installer_out\ChomriengDL-Setup-v1.2.0.exe
+            KHUN-Download-Manager-Windows-x64.zip
+            installer_out\KHUN-Download-Manager-Setup-v2.0.0.exe
           draft: false
           prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

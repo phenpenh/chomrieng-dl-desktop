@@ -15,7 +15,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..models import AppLanguage, AppSettings, AudioFormat, AudioQuality, ThemeMode
+from ..models import (
+    AppLanguage,
+    AppSettings,
+    AudioFormat,
+    AudioQuality,
+    MediaMode,
+    PostAction,
+    ThemeMode,
+    VideoFormat,
+    VideoQuality,
+)
 from ..strings import AppStrings
 
 
@@ -62,6 +72,42 @@ class SettingsView(QWidget):
         self.def_title.setObjectName("SectionTitle")
         def_l.addWidget(self.def_title)
 
+        row_mode = QHBoxLayout()
+        self.mode_lbl = QLabel()
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("", MediaMode.VIDEO)
+        self.mode_combo.addItem("", MediaMode.AUDIO)
+        self.mode_combo.setCurrentIndex(0 if settings.default_media_mode == MediaMode.VIDEO else 1)
+        self.mode_combo.currentIndexChanged.connect(self._emit_change)
+        row_mode.addWidget(self.mode_lbl)
+        row_mode.addStretch(1)
+        row_mode.addWidget(self.mode_combo)
+        def_l.addLayout(row_mode)
+
+        row_vfmt = QHBoxLayout()
+        self.vfmt_lbl = QLabel()
+        self.vfmt_combo = QComboBox()
+        for vf in VideoFormat:
+            self.vfmt_combo.addItem(vf.label, vf)
+        self.vfmt_combo.setCurrentIndex(list(VideoFormat).index(settings.default_video_format))
+        self.vfmt_combo.currentIndexChanged.connect(self._emit_change)
+        row_vfmt.addWidget(self.vfmt_lbl)
+        row_vfmt.addStretch(1)
+        row_vfmt.addWidget(self.vfmt_combo)
+        def_l.addLayout(row_vfmt)
+
+        row_vq = QHBoxLayout()
+        self.vq_lbl = QLabel()
+        self.vq_combo = QComboBox()
+        for vq in VideoQuality:
+            self.vq_combo.addItem(vq.label, vq)
+        self.vq_combo.setCurrentIndex(list(VideoQuality).index(settings.default_video_quality))
+        self.vq_combo.currentIndexChanged.connect(self._emit_change)
+        row_vq.addWidget(self.vq_lbl)
+        row_vq.addStretch(1)
+        row_vq.addWidget(self.vq_combo)
+        def_l.addLayout(row_vq)
+
         row_fmt = QHBoxLayout()
         self.fmt_lbl = QLabel()
         self.fmt_combo = QComboBox()
@@ -98,6 +144,19 @@ class SettingsView(QWidget):
         row_conc.addWidget(self.conc_combo)
         def_l.addLayout(row_conc)
 
+        row_conns = QHBoxLayout()
+        self.conns_lbl = QLabel()
+        self.conns_combo = QComboBox()
+        for n in (1, 2, 4, 6, 8):
+            self.conns_combo.addItem(f"{n}x", n)
+        cur_c = settings.direct_connections if settings.direct_connections in (1, 2, 4, 6, 8) else 4
+        self.conns_combo.setCurrentIndex((1, 2, 4, 6, 8).index(cur_c))
+        self.conns_combo.currentIndexChanged.connect(self._emit_change)
+        row_conns.addWidget(self.conns_lbl)
+        row_conns.addStretch(1)
+        row_conns.addWidget(self.conns_combo)
+        def_l.addLayout(row_conns)
+
         row_dir = QHBoxLayout()
         self.dir_lbl = QLabel()
         self.dir_val = QLabel(settings.output_dir)
@@ -110,6 +169,32 @@ class SettingsView(QWidget):
         row_dir.addWidget(self.dir_val, 1)
         row_dir.addWidget(self.browse_btn)
         def_l.addLayout(row_dir)
+
+        row_vdir = QHBoxLayout()
+        self.vdir_lbl = QLabel()
+        self.vdir_val = QLabel(settings.video_output_dir)
+        self.vdir_val.setObjectName("MutedText")
+        self.vbrowse_btn = QPushButton()
+        self.vbrowse_btn.setObjectName("SecondaryBtn")
+        self.vbrowse_btn.clicked.connect(self._pick_video_folder)
+        row_vdir.addWidget(self.vdir_lbl)
+        row_vdir.addSpacing(8)
+        row_vdir.addWidget(self.vdir_val, 1)
+        row_vdir.addWidget(self.vbrowse_btn)
+        def_l.addLayout(row_vdir)
+
+        row_ddir = QHBoxLayout()
+        self.ddir_lbl = QLabel()
+        self.ddir_val = QLabel(settings.downloads_output_dir)
+        self.ddir_val.setObjectName("MutedText")
+        self.dbrowse_btn = QPushButton()
+        self.dbrowse_btn.setObjectName("SecondaryBtn")
+        self.dbrowse_btn.clicked.connect(self._pick_downloads_folder)
+        row_ddir.addWidget(self.ddir_lbl)
+        row_ddir.addSpacing(8)
+        row_ddir.addWidget(self.ddir_val, 1)
+        row_ddir.addWidget(self.dbrowse_btn)
+        def_l.addLayout(row_ddir)
 
         self.cb_pl_folder = QCheckBox()
         self.cb_pl_folder.setChecked(settings.playlist_subfolder)
@@ -204,6 +289,30 @@ class SettingsView(QWidget):
         self.cb_tray.toggled.connect(self._emit_change)
         auto_l.addWidget(self.cb_clip)
         auto_l.addWidget(self.cb_tray)
+
+        row_sched = QHBoxLayout()
+        self.sched_lbl = QLabel()
+        self.sched_edit = QLineEdit(settings.schedule_time)
+        self.sched_edit.setPlaceholderText("23:30")
+        self.sched_edit.setMaximumWidth(120)
+        self.sched_edit.editingFinished.connect(self._emit_change)
+        row_sched.addWidget(self.sched_lbl)
+        row_sched.addStretch(1)
+        row_sched.addWidget(self.sched_edit)
+        auto_l.addLayout(row_sched)
+
+        row_post = QHBoxLayout()
+        self.post_lbl = QLabel()
+        self.post_combo = QComboBox()
+        self.post_combo.addItem("", PostAction.NONE)
+        self.post_combo.addItem("", PostAction.SLEEP)
+        self.post_combo.addItem("", PostAction.SHUTDOWN)
+        self.post_combo.setCurrentIndex(list(PostAction).index(settings.post_action))
+        self.post_combo.currentIndexChanged.connect(self._emit_change)
+        row_post.addWidget(self.post_lbl)
+        row_post.addStretch(1)
+        row_post.addWidget(self.post_combo)
+        auto_l.addLayout(row_post)
 
         self.cookies_hdr = QLabel()
         self.cookies_hdr.setStyleSheet("font-weight: 700; margin-top: 6px;")
@@ -348,10 +457,20 @@ class SettingsView(QWidget):
         self._strings = strings
         self.page_title.setText(strings.tab_settings)
         self.def_title.setText(strings.settings_defaults)
+        self.mode_lbl.setText("Default Mode")
+        self.mode_combo.setItemText(0, strings.mode_video)
+        self.mode_combo.setItemText(1, strings.mode_audio)
+        self.vfmt_lbl.setText(strings.video_format)
+        self.vq_lbl.setText(strings.video_quality)
         self.fmt_lbl.setText(strings.audio_format)
         self.qual_lbl.setText(strings.audio_quality)
+        self.conns_lbl.setText(strings.direct_connections_label)
         self.dir_lbl.setText(strings.save_folder_label)
+        self.vdir_lbl.setText(strings.video_folder_label)
+        self.ddir_lbl.setText(strings.downloads_folder_label)
         self.browse_btn.setText(strings.browse_folder)
+        self.vbrowse_btn.setText(strings.browse_folder)
+        self.dbrowse_btn.setText(strings.browse_folder)
         self.conc_lbl.setText(strings.concurrent_downloads_label)
         for idx, n in enumerate(range(1, 6)):
             self.conc_combo.setItemText(idx, strings.concurrent_downloads_unit.format(n=n))
@@ -376,6 +495,11 @@ class SettingsView(QWidget):
         self.auto_title.setText(strings.settings_automation)
         self.cb_clip.setText(strings.clipboard_watch)
         self.cb_tray.setText(strings.close_to_tray)
+        self.sched_lbl.setText(strings.schedule_label)
+        self.post_lbl.setText(strings.post_action_label)
+        self.post_combo.setItemText(0, strings.post_none)
+        self.post_combo.setItemText(1, strings.post_sleep)
+        self.post_combo.setItemText(2, strings.post_shutdown)
         self.cookies_hdr.setText(strings.cookies_title)
         self.cookies_file_lbl.setText(strings.cookies_file_label)
         self.cookies_pick_btn.setText(strings.choose_file)
@@ -429,6 +553,20 @@ class SettingsView(QWidget):
             self.dir_val.setText(chosen)
             self.settings_changed.emit(self._settings)
 
+    def _pick_video_folder(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, self._strings.video_folder_label, self._settings.video_output_dir)
+        if chosen:
+            self._settings.video_output_dir = chosen
+            self.vdir_val.setText(chosen)
+            self.settings_changed.emit(self._settings)
+
+    def _pick_downloads_folder(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, self._strings.downloads_folder_label, self._settings.downloads_output_dir)
+        if chosen:
+            self._settings.downloads_output_dir = chosen
+            self.ddir_val.setText(chosen)
+            self.settings_changed.emit(self._settings)
+
     def _pick_cookies_file(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(
             self, self._strings.cookies_file_label, "", "Cookies (*.txt);;All files (*.*)"
@@ -446,9 +584,15 @@ class SettingsView(QWidget):
     def _emit_change(self) -> None:
         if self._building:
             return
+        self._settings.default_media_mode = MediaMode(self.mode_combo.currentData())
+        self._settings.default_video_format = VideoFormat(self.vfmt_combo.currentData())
+        self._settings.default_video_quality = VideoQuality(self.vq_combo.currentData())
         self._settings.default_format = AudioFormat(self.fmt_combo.currentData())
         self._settings.default_quality = AudioQuality(self.qual_combo.currentData())
         self._settings.max_concurrent_downloads = max(1, min(5, int(self.conc_combo.currentData())))
+        self._settings.direct_connections = max(1, min(8, int(self.conns_combo.currentData())))
+        self._settings.schedule_time = self.sched_edit.text().strip()
+        self._settings.post_action = PostAction(self.post_combo.currentData())
         self._settings.playlist_subfolder = self.cb_pl_folder.isChecked()
         self._settings.number_playlist_tracks = self.cb_pl_num.isChecked()
         self._settings.skip_duplicates = self.cb_skip_dups.isChecked()

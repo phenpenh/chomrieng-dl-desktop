@@ -30,9 +30,13 @@ from ..models import (
     AppSettings,
     AudioFormat,
     AudioQuality,
+    FormatOption,
+    MediaMode,
     PlaylistInfo,
     RepeatMode,
     TrackItem,
+    VideoFormat,
+    VideoQuality,
     format_duration,
 )
 from ..strings import AppStrings
@@ -217,7 +221,69 @@ class FormatDialog(QDialog):
             ml.addLayout(r)
         layout.addWidget(meta_card)
 
-        # Format / Quality row
+        # Media mode switcher (Video / Audio / Direct File)
+        mode_row = QHBoxLayout()
+        mode_row.addWidget(QLabel("Mode:"))
+        self.mode_combo = QComboBox()
+        if track.is_direct_file:
+            self.mode_combo.addItem(strings.mode_file, MediaMode.FILE)
+        else:
+            self.mode_combo.addItem(strings.mode_video, MediaMode.VIDEO)
+            self.mode_combo.addItem(strings.mode_audio, MediaMode.AUDIO)
+            self.mode_combo.setCurrentIndex(0 if settings.default_media_mode == MediaMode.VIDEO else 1)
+        mode_row.addWidget(self.mode_combo, 1)
+        self.inspect_btn = QPushButton(strings.inspect_formats)
+        self.inspect_btn.setObjectName("SecondaryBtn")
+        self.inspect_btn.setVisible(not track.is_direct_file)
+        mode_row.addWidget(self.inspect_btn)
+        layout.addLayout(mode_row)
+
+        # Video Format / Quality / Subtitles container
+        self.video_group = QFrame()
+        self.video_group.setObjectName("Card")
+        vg = QVBoxLayout(self.video_group)
+        vg.setContentsMargins(12, 10, 12, 10)
+        vg.setSpacing(6)
+        vfq = QHBoxLayout()
+        self.vfmt_combo = QComboBox()
+        for vf in VideoFormat:
+            self.vfmt_combo.addItem(vf.label, vf)
+        self.vfmt_combo.setCurrentIndex(list(VideoFormat).index(settings.default_video_format))
+        self.vq_combo = QComboBox()
+        for vq in VideoQuality:
+            self.vq_combo.addItem(vq.label, vq)
+        self.vq_combo.setCurrentIndex(list(VideoQuality).index(settings.default_video_quality))
+        vfq.addWidget(QLabel(strings.video_format))
+        vfq.addWidget(self.vfmt_combo, 1)
+        vfq.addSpacing(8)
+        vfq.addWidget(QLabel(strings.video_quality))
+        vfq.addWidget(self.vq_combo, 1)
+        vg.addLayout(vfq)
+
+        self.custom_fmt_combo = QComboBox()
+        self.custom_fmt_combo.addItem("Auto (best matching resolution)", "")
+        self.custom_fmt_combo.setVisible(False)
+        vg.addWidget(self.custom_fmt_combo)
+
+        sub_row = QHBoxLayout()
+        self.cb_subs = QCheckBox(strings.subtitles_label)
+        self.cb_subs.setChecked(settings.download_subtitles)
+        self.sub_lang_edit = QLineEdit(settings.subtitle_lang or "km,en")
+        self.sub_lang_edit.setPlaceholderText("km,en")
+        self.sub_lang_edit.setMaximumWidth(100)
+        self.cb_embed_subs = QCheckBox(strings.embed_subtitles)
+        self.cb_embed_subs.setChecked(settings.embed_subtitles)
+        sub_row.addWidget(self.cb_subs)
+        sub_row.addWidget(self.sub_lang_edit)
+        sub_row.addWidget(self.cb_embed_subs)
+        vg.addLayout(sub_row)
+        layout.addWidget(self.video_group)
+
+        # Format / Quality row (Audio)
+        self.audio_group = QWidget()
+        ag = QVBoxLayout(self.audio_group)
+        ag.setContentsMargins(0, 0, 0, 0)
+        ag.setSpacing(6)
         fq_row = QHBoxLayout()
         fmt_col = QVBoxLayout()
         fmt_col.addWidget(QLabel(strings.audio_format))
@@ -236,18 +302,21 @@ class FormatDialog(QDialog):
         q_col.addWidget(self.quality_combo)
         fq_row.addLayout(fmt_col, 1)
         fq_row.addLayout(q_col, 1)
-        layout.addLayout(fq_row)
+        ag.addLayout(fq_row)
 
         self.fmt_desc = QLabel()
         self.fmt_desc.setObjectName("MutedText")
-        layout.addWidget(self.fmt_desc)
+        ag.addWidget(self.fmt_desc)
 
         self.lossless_note = QLabel(strings.lossless_note)
         self.lossless_note.setObjectName("MutedText")
-        layout.addWidget(self.lossless_note)
+        ag.addWidget(self.lossless_note)
+        layout.addWidget(self.audio_group)
 
         # Trim row (optional)
-        trim_row = QHBoxLayout()
+        self.trim_row_widget = QWidget()
+        trim_row = QHBoxLayout(self.trim_row_widget)
+        trim_row.setContentsMargins(0, 0, 0, 0)
         self.trim_start_edit = QLineEdit()
         self.trim_start_edit.setPlaceholderText(strings.trim_start_label)
         self.trim_end_edit = QLineEdit()
@@ -258,12 +327,12 @@ class FormatDialog(QDialog):
         trim_row.addWidget(self.trim_start_edit, 1)
         trim_row.addWidget(QLabel("–"))
         trim_row.addWidget(self.trim_end_edit, 1)
-        layout.addLayout(trim_row)
+        layout.addWidget(self.trim_row_widget)
 
         # Options card
-        opts_card = QFrame()
-        opts_card.setObjectName("Card")
-        opts_layout = QVBoxLayout(opts_card)
+        self.opts_card = QFrame()
+        self.opts_card.setObjectName("Card")
+        opts_layout = QVBoxLayout(self.opts_card)
         opts_layout.setContentsMargins(14, 10, 14, 10)
         opts_layout.setSpacing(6)
         self.cb_thumb = QCheckBox(strings.embed_cover_art)
@@ -281,8 +350,9 @@ class FormatDialog(QDialog):
         opts_layout.addWidget(self.cb_meta)
         opts_layout.addWidget(self.cb_lyrics)
         opts_layout.addWidget(self.cb_norm)
-        layout.addWidget(opts_card)
+        layout.addWidget(self.opts_card)
 
+        self.mode_combo.currentIndexChanged.connect(self._sync_ui)
         self.format_combo.currentIndexChanged.connect(self._sync_ui)
         self.cb_thumb.toggled.connect(self._sync_ui)
         self._sync_ui()
@@ -299,13 +369,35 @@ class FormatDialog(QDialog):
         btns.addWidget(ok_btn)
         layout.addLayout(btns)
 
+    def set_inspected_formats(self, options: list[FormatOption]) -> None:
+        self.custom_fmt_combo.clear()
+        self.custom_fmt_combo.addItem("Auto (best matching resolution)", "")
+        for opt in options:
+            self.custom_fmt_combo.addItem(opt.label, opt.format_id)
+        self.custom_fmt_combo.setVisible(bool(options))
+        self.inspect_btn.setEnabled(True)
+        self.inspect_btn.setText(self.strings.inspect_formats)
+
     def _sync_ui(self) -> None:
-        fmt = AudioFormat(self.format_combo.currentData())
-        self.fmt_desc.setText(fmt.description(self.settings.language == AppLanguage.KHMER))
-        self.quality_combo.setEnabled(fmt.supports_bitrate)
-        self.lossless_note.setVisible(not fmt.supports_bitrate)
-        self.cb_thumb.setEnabled(fmt.supports_thumbnail_embed)
-        self.cb_crop.setEnabled(fmt.supports_thumbnail_embed and self.cb_thumb.isChecked())
+        mode = MediaMode(self.mode_combo.currentData())
+        is_video = mode == MediaMode.VIDEO
+        is_audio = mode == MediaMode.AUDIO
+        self.video_group.setVisible(is_video)
+        self.audio_group.setVisible(is_audio)
+        self.trim_row_widget.setVisible(is_audio)
+        self.opts_card.setVisible(is_audio or is_video)
+        self.cb_thumb.setVisible(is_audio)
+        self.cb_crop.setVisible(is_audio)
+        self.cb_lyrics.setVisible(is_audio)
+        self.cb_norm.setVisible(is_audio)
+        self.inspect_btn.setVisible(is_video and not self.track.is_direct_file)
+        if is_audio:
+            fmt = AudioFormat(self.format_combo.currentData())
+            self.fmt_desc.setText(fmt.description(self.settings.language == AppLanguage.KHMER))
+            self.quality_combo.setEnabled(fmt.supports_bitrate)
+            self.lossless_note.setVisible(not fmt.supports_bitrate)
+            self.cb_thumb.setEnabled(fmt.supports_thumbnail_embed)
+            self.cb_crop.setEnabled(fmt.supports_thumbnail_embed and self.cb_thumb.isChecked())
 
     def selected_options(
         self,
@@ -328,6 +420,17 @@ class FormatDialog(QDialog):
             self.trim_start_edit.text().strip(),
             self.trim_end_edit.text().strip(),
         )
+
+    def selected_v2(self) -> dict:
+        return {
+            "media_mode": MediaMode(self.mode_combo.currentData()),
+            "video_format": VideoFormat(self.vfmt_combo.currentData()),
+            "video_quality": VideoQuality(self.vq_combo.currentData()),
+            "custom_format_id": str(self.custom_fmt_combo.currentData() or ""),
+            "download_subtitles": self.cb_subs.isChecked(),
+            "subtitle_lang": self.sub_lang_edit.text().strip() or "km,en",
+            "embed_subtitles": self.cb_embed_subs.isChecked(),
+        }
 
 
 class PlaylistDialog(QDialog):
@@ -841,3 +944,66 @@ class MiniPlayerBar(QFrame):
         )
         if not self._seeking and dur_ms > 0:
             self.slider.setValue(int((pos_ms / dur_ms) * 1000))
+
+
+class MediaToolsDialog(QDialog):
+    """FFmpeg Media Converter / Trim / Compress 720p / GIF dialog."""
+
+    def __init__(self, parent: QWidget, file_title: str, strings: AppStrings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(strings.media_tools_title)
+        self.setMinimumWidth(420)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(10)
+
+        lbl = QLabel(file_title)
+        lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
+        lbl.setWordWrap(True)
+        layout.addWidget(lbl)
+
+        self.action_combo = QComboBox()
+        self.action_combo.addItem(strings.tool_to_mp3, "to_mp3")
+        self.action_combo.addItem(strings.tool_compress, "compress")
+        self.action_combo.addItem(strings.tool_trim, "trim")
+        self.action_combo.addItem(strings.tool_gif, "gif")
+        layout.addWidget(self.action_combo)
+
+        time_row = QHBoxLayout()
+        self.start_edit = QLineEdit()
+        self.start_edit.setPlaceholderText(strings.trim_start_label)
+        self.end_edit = QLineEdit()
+        self.end_edit.setPlaceholderText(strings.trim_end_label)
+        time_row.addWidget(self.start_edit)
+        time_row.addWidget(QLabel("–"))
+        time_row.addWidget(self.end_edit)
+        self.time_box = QWidget()
+        self.time_box.setLayout(time_row)
+        layout.addWidget(self.time_box)
+
+        self.action_combo.currentIndexChanged.connect(self._sync_time)
+        self._sync_time()
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel_btn = QPushButton(strings.cancel)
+        cancel_btn.setObjectName("SecondaryBtn")
+        cancel_btn.clicked.connect(self.reject)
+        ok_btn = QPushButton("Run FFmpeg")
+        ok_btn.setObjectName("PrimaryBtn")
+        ok_btn.clicked.connect(self.accept)
+        btns.addWidget(cancel_btn)
+        btns.addWidget(ok_btn)
+        layout.addLayout(btns)
+
+    def _sync_time(self) -> None:
+        act = str(self.action_combo.currentData() or "")
+        self.time_box.setVisible(act in ("trim", "gif"))
+
+    def selected_tool(self) -> tuple[str, str, str]:
+        return (
+            str(self.action_combo.currentData() or "to_mp3"),
+            self.start_edit.text().strip(),
+            self.end_edit.text().strip(),
+        )
+

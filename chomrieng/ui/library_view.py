@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..models import DownloadedTrack, format_duration, format_file_size
+from ..models import DownloadedTrack, FileCategory, format_duration, format_file_size
 from ..strings import AppStrings
 from .widgets import ArtworkLabel, ImageCache
 
@@ -44,6 +44,7 @@ class LibraryView(QWidget):
     delete_clicked = Signal(object)
     lyrics_clicked = Signal(object)
     trim_clicked = Signal(object)
+    tools_clicked = Signal(object)
     wifi_share_clicked = Signal()
     export_m3u8_clicked = Signal(list)
     bulk_edit_clicked = Signal(list)
@@ -55,6 +56,7 @@ class LibraryView(QWidget):
         self._output_dir = output_dir
         self._tracks: list[DownloadedTrack] = []
         self._filter_text = ""
+        self._category = FileCategory.ALL
         self._current_id = ""
         self._is_playing = False
 
@@ -98,6 +100,28 @@ class LibraryView(QWidget):
         self.folder_lbl.setObjectName("MutedText")
         root.addWidget(self.folder_lbl)
 
+        # Smart category filter chips
+        cat_row = QHBoxLayout()
+        cat_row.setSpacing(6)
+        self._cat_buttons: dict[FileCategory, QPushButton] = {}
+        for cat in (
+            FileCategory.ALL,
+            FileCategory.VIDEO,
+            FileCategory.AUDIO,
+            FileCategory.DOCUMENT,
+            FileCategory.ARCHIVE,
+            FileCategory.PROGRAM,
+        ):
+            btn = QPushButton()
+            btn.setObjectName("ChipBtn")
+            btn.setCheckable(True)
+            btn.setChecked(cat == self._category)
+            btn.clicked.connect(lambda _=False, c=cat: self._set_category(c))
+            self._cat_buttons[cat] = btn
+            cat_row.addWidget(btn)
+        cat_row.addStretch(1)
+        root.addLayout(cat_row)
+
         self.search_input = QLineEdit()
         self.search_input.textChanged.connect(self._on_filter_changed)
         root.addWidget(self.search_input)
@@ -124,6 +148,22 @@ class LibraryView(QWidget):
         self.open_dir_btn.setText(strings.open_folder)
         self.folder_lbl.setText(f"{strings.save_folder_label}: {self._output_dir}")
         self.search_input.setPlaceholderText(strings.library_search_placeholder)
+        labels = {
+            FileCategory.ALL: strings.cat_all,
+            FileCategory.VIDEO: strings.cat_video,
+            FileCategory.AUDIO: strings.cat_audio,
+            FileCategory.DOCUMENT: strings.cat_document,
+            FileCategory.ARCHIVE: strings.cat_archive,
+            FileCategory.PROGRAM: strings.cat_program,
+        }
+        for cat, btn in self._cat_buttons.items():
+            btn.setText(labels[cat])
+        self._render()
+
+    def _set_category(self, category: FileCategory) -> None:
+        self._category = category
+        for cat, btn in self._cat_buttons.items():
+            btn.setChecked(cat == category)
         self._render()
 
     def set_tracks(self, tracks: list[DownloadedTrack]) -> None:
@@ -156,11 +196,14 @@ class LibraryView(QWidget):
             self.delete_clicked.emit(track)
 
     def _filtered_tracks(self) -> list[DownloadedTrack]:
+        items = self._tracks
+        if self._category != FileCategory.ALL:
+            items = [t for t in items if t.category == self._category.value]
         if not self._filter_text:
-            return self._tracks
+            return items
         q = self._filter_text
         return [
-            t for t in self._tracks
+            t for t in items
             if q in t.title.lower() or q in t.artist.lower() or q in t.album.lower() or q in t.format.lower()
         ]
 
@@ -252,6 +295,12 @@ class LibraryView(QWidget):
             trim_btn.setObjectName("SecondaryBtn")
             trim_btn.clicked.connect(lambda _=False, t=track: self.trim_clicked.emit(t))
             row.addWidget(trim_btn)
+
+            if track.category in ("video", "audio"):
+                tools_btn = QPushButton(s.media_tools_btn)
+                tools_btn.setObjectName("SecondaryBtn")
+                tools_btn.clicked.connect(lambda _=False, t=track: self.tools_clicked.emit(t))
+                row.addWidget(tools_btn)
 
             show_btn = QPushButton(s.reveal_file)
             show_btn.setObjectName("SecondaryBtn")
