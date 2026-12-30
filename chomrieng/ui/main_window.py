@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import random
 import threading
+import sys
 import time
 from pathlib import Path
 
@@ -78,11 +79,16 @@ from .library_view import LibraryView
 from .queue_view import QueueView
 from .search_view import SearchView
 from ..adblock import AdBlockEngine
+from ..autostart import set_windows_autostart
+from ..diagnostics import export_diagnostics_zip
+from ..rss_watcher import fetch_feed_items
 from ..site_rules import load_site_rules, site_rules_path
+from ..updater import check_for_updates, download_installer, launch_silent_installer, should_auto_check
 from .browser_view import BrowserView
 from .settings_view import SettingsView
 from .widgets import (
     BulkMetadataDialog,
+    CustomRulesDialog,
     ExtensionSetupDialog,
     FormatDialog,
     ImageCache,
@@ -92,7 +98,9 @@ from .widgets import (
     MiniPlayerBar,
     PlaylistDialog,
     RefreshLinkDialog,
+    RssWatcherDialog,
     TrimDialog,
+    UpdateDialog,
     WifiShareDialog,
 )
 
@@ -155,7 +163,12 @@ class MainWindow(QMainWindow):
         self._sched_timer = QTimer(self)
         self._sched_timer.timeout.connect(self._check_schedule)
         self._sched_timer.start(30_000)
-        self.wifi_server = WifiShareServer(lambda: list(self.library))
+        self.wifi_server = WifiShareServer(
+            lambda: list(self.library),
+            on_link_received=lambda u, t: self.signals.bridge_download_received.emit(
+                {"url": u, "title": t or "Phone Sync", "mode": "video"}
+            ),
+        )
         self.signals = _WorkerSignals()
         self.bridge_server = BrowserBridgeServer(
             port=self.settings.browser_bridge_port,
@@ -176,6 +189,8 @@ class MainWindow(QMainWindow):
             popup_shield=self.settings.adblock_popup_shield,
         )
         self.adblock.set_whitelist(self.settings.adblock_whitelist)
+        if self.settings.adblock_custom_rules:
+            self.adblock.set_custom_rules(self.settings.adblock_custom_rules)
         self.pool = QThreadPool.globalInstance()
         if self.pool.maxThreadCount() < 8:
             self.pool.setMaxThreadCount(8)
@@ -486,12 +501,16 @@ class MainWindow(QMainWindow):
         self.settings_view.live_recorder_clicked.connect(self._open_live_recorder)
         self.settings_view.update_adblock_clicked.connect(self._update_adblock_filters)
         self.settings_view.open_site_rules_clicked.connect(self._open_site_rules_file)
+        self.settings_view.open_custom_rules_clicked.connect(self._open_custom_rules_dialog)
+        self.settings_view.open_rss_watcher_clicked.connect(self._open_rss_watcher_dialog)
+        self.settings_view.export_diagnostics_clicked.connect(self._export_diagnostics)
 
         self.browser_view.media_download_requested.connect(self._on_browser_media_download)
         self.browser_view.bookmarks_changed.connect(self._on_browser_bookmarks_changed)
         self.browser_view.history_changed.connect(self._on_browser_history_changed)
         self.browser_view.adblock_state_changed.connect(self._on_adblock_state_changed)
         self.browser_view.update_filters_requested.connect(self._update_adblock_filters)
+        self.browser_view.custom_rules_requested.connect(self._open_custom_rules_dialog)
 
         self.mini_player.toggle_play.connect(self._toggle_play)
         self.mini_player.prev_clicked.connect(self._play_prev)
@@ -517,6 +536,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(350, lambda: self._resolve_url(self._initial_url))
         if self._open_ext_wizard_on_start:
             QTimer.singleShot(500, self._open_extension_wizard)
+        # v6.0.0 silent startup auto-update check (non-blocking)
+        self._manual_update_check = False
+        QTimer.singleShot(4500, self._run_startup_auto_updates)
         self.signals.download_progress.connect(self._on_download_progress)
         self.signals.download_done.connect(self._on_download_done)
         self.signals.lyrics_loaded.connect(self._on_lyrics_loaded)
@@ -583,6 +605,7 @@ class MainWindow(QMainWindow):
         self.adblock.enabled = updated.adblock_enabled
         self.adblock.popup_shield = updated.adblock_popup_shield
         self.adblock.set_whitelist(updated.adblock_whitelist)
+        set_windows_autostart(updated.auto_start_windows)
         self.browser_view._refresh_shield_badge()
         self.queue_view.set_concurrency(updated.max_concurrent_downloads)
         if updated.browser_bridge_enabled and not self.bridge_server.is_running:
@@ -1566,10 +1589,42 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, s.error_occurred, str(exc))
 
-    # ---------- One-Click Auto-Updater ----------
+    # ---------- Pro Auto-Updater (v6.0.0) ----------
+    def _run_startup_auto_updates(self) -> None:
+        if self.settings.auto_check_updates and should_auto_check(self.settings.last_update_check_ts, 24.0):
+            self._manual_update_check = False
+            self.settings.last_update_check_ts = time.time()
+            self.storage.save_settings(self.settings)
+
+            def job() -> None:
+                try:
+                    info = check_for_updates()
+                    self.signals.update_checked.emit(info, "")
+                except Exception:
+                    pass
+
+            self.pool.start(_FuncTask(job))
+
+        if self.settings.auto_update_adblock:
+            def ab_job() -> None:
+                try:
+                    cnt, err = self.adblock.update_filter_lists()
+                    if cnt > 0:
+                        self.signals.adblock_updated.emit(cnt, err)
+                except Exception:
+                    pass
+
+            self.pool.start(_FuncTask(ab_job))
+
+        if self.settings.auto_update_ytdlp and sys.platform == "win32":
+            self._update_sidecar_ytdlp()
+
     def _check_updates(self) -> None:
+        self._manual_update_check = True
         s = get_strings(self.settings.language)
         self.settings_view.set_update_status(s.checking_updates, busy=True)
+        self.settings.last_update_check_ts = time.time()
+        self.storage.save_settings(self.settings)
 
         def job() -> None:
             try:
@@ -1583,27 +1638,48 @@ class MainWindow(QMainWindow):
     def _on_update_checked(self, info, error: str) -> None:
         s = get_strings(self.settings.language)
         if error or info is None:
-            self.settings_view.set_update_status(f"{s.error_occurred}: {error}", busy=False)
+            if self._manual_update_check:
+                self.settings_view.set_update_status(f"{s.error_occurred}: {error}", busy=False)
             return
         if info.is_newer:
+            if not self._manual_update_check and self.settings.skipped_version == info.latest_version:
+                return
             msg = s.update_available.format(version=info.latest_version)
             self.settings_view.set_update_status(msg, busy=False)
+            dlg = UpdateDialog(self, info, s)
+            dlg.exec()
+            if dlg.action == "skip":
+                self.settings.skipped_version = info.latest_version
+                self.storage.save_settings(self.settings)
+                return
+            if dlg.action != "update":
+                return
             if info.installer_url:
+                self._show_toast(f"Downloading v{info.latest_version}...")
+                expected_sha = info.sha256
+
                 def dl_job() -> None:
                     try:
-                        dest = download_installer(info.installer_url, info.installer_name)
+                        dest = download_installer(
+                            info.installer_url,
+                            info.installer_name,
+                            expected_sha256=expected_sha,
+                        )
                         self.signals.installer_downloaded.emit(str(dest), info.latest_version, "")
                     except Exception as exc:
                         self.signals.installer_downloaded.emit("", info.latest_version, str(exc))
+
                 self.pool.start(_FuncTask(dl_job))
             else:
                 QDesktopServices.openUrl(QUrl(info.release_url))
         else:
-            self.settings_view.set_update_status(s.up_to_date, busy=False)
+            if self._manual_update_check:
+                self.settings_view.set_update_status(s.up_to_date, busy=False)
 
     def _on_installer_downloaded(self, path: str, version: str, error: str) -> None:
         s = get_strings(self.settings.language)
         if error or not path:
+            self._show_toast(f"{s.error_occurred}: {error}")
             QDesktopServices.openUrl(QUrl(f"https://github.com/phenpenh/chomrieng-dl-desktop/releases/tag/v{version}"))
             return
         reply = QMessageBox.question(
@@ -1613,7 +1689,10 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            if launch_silent_installer(Path(path), silent=True):
+                self._quit_app()
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     # ---------- Built-in Audio Player ----------
     def _toggle_shuffle(self) -> None:
@@ -1769,3 +1848,77 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
         except Exception as exc:
             self._show_toast(str(exc))
+
+    # ---------- v6.0.0 Custom Rules, RSS Watcher & Diagnostics ----------
+    def _open_custom_rules_dialog(self) -> None:
+        s = get_strings(self.settings.language)
+        dlg = CustomRulesDialog(self, self.settings.adblock_custom_rules, s)
+        if dlg.exec():
+            rules_text = dlg.rules_text()
+            self.settings.adblock_custom_rules = rules_text
+            self.storage.save_settings(self.settings)
+            added = self.adblock.set_custom_rules(rules_text)
+            self._show_toast(f"Saved custom AdBlock rules (+{added})")
+
+    def _open_rss_watcher_dialog(self) -> None:
+        s = get_strings(self.settings.language)
+        dlg = RssWatcherDialog(self, self.settings.rss_watch_feeds, s)
+        if not dlg.exec():
+            return
+        feeds = dlg.feeds()
+        self.settings.rss_watch_feeds = feeds
+        self.storage.save_settings(self.settings)
+        if not feeds:
+            return
+        existing = self._existing_source_ids()
+
+        def job() -> None:
+            queued = 0
+            for feed_url in feeds:
+                try:
+                    items = fetch_feed_items(feed_url, limit=3)
+                    for item in items:
+                        if item.url and not any(t.track.url == item.url for t in self.tasks):
+                            self.signals.bridge_download_received.emit(
+                                {"url": item.url, "title": item.title, "mode": "video"}
+                            )
+                            queued += 1
+                            if queued >= 3:
+                                return
+                except Exception:
+                    continue
+
+        self._show_toast(f"Checking {len(feeds)} RSS feed(s)...")
+        _ = existing
+        self.pool.start(_FuncTask(job))
+
+    def _export_diagnostics(self) -> None:
+        s = get_strings(self.settings.language)
+        default_name = f"KHUN-DM-diagnostics-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+        dest_str, _ = QFileDialog.getSaveFileName(
+            self,
+            s.diagnostics_btn,
+            str(Path(self.settings.downloads_output_dir) / default_name),
+            "ZIP Archive (*.zip)",
+        )
+        if not dest_str:
+            return
+        try:
+            st = self.adblock.stats()
+            out = export_diagnostics_zip(
+                Path(dest_str),
+                self.settings,
+                self.tasks,
+                ytdlp_version=self.engine.ytdlp_version(),
+                ffmpeg_found=bool(self.engine.ffmpeg_dir),
+                deno_found="deno" in self.engine.js_runtimes,
+                adblock_stats={
+                    "domains": st.total_domains,
+                    "path_rules": st.total_path_rules,
+                    "cosmetic": st.total_cosmetic,
+                    "source": st.source,
+                },
+            )
+            self._show_toast(s.diagnostics_saved_msg.format(path=str(out)))
+        except Exception as exc:
+            self._show_toast(f"{s.error_occurred}: {exc}")

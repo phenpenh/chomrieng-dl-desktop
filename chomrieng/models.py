@@ -467,6 +467,15 @@ class AppSettings:
     adblock_whitelist: list[str] = field(default_factory=list)
     browser_bookmarks: list[dict[str, str]] = field(default_factory=list)
     browser_history: list[dict[str, str]] = field(default_factory=list)
+    auto_check_updates: bool = True
+    auto_update_ytdlp: bool = True
+    auto_update_adblock: bool = True
+    skipped_version: str = ""
+    last_update_check_ts: float = 0.0
+    auto_start_windows: bool = False
+    auto_retry_count: int = 3
+    adblock_custom_rules: str = ""
+    rss_watch_feeds: list[str] = field(default_factory=list)
     cookies_file: str = ""
     cookies_browser: str = ""
     speed_limit: str = ""
@@ -523,6 +532,15 @@ class AppSettings:
             "adblock_whitelist": list(self.adblock_whitelist[:200]),
             "browser_bookmarks": list(self.browser_bookmarks[:50]),
             "browser_history": list(self.browser_history[:200]),
+            "auto_check_updates": self.auto_check_updates,
+            "auto_update_ytdlp": self.auto_update_ytdlp,
+            "auto_update_adblock": self.auto_update_adblock,
+            "skipped_version": self.skipped_version,
+            "last_update_check_ts": float(self.last_update_check_ts or 0.0),
+            "auto_start_windows": self.auto_start_windows,
+            "auto_retry_count": max(0, min(5, int(self.auto_retry_count))),
+            "adblock_custom_rules": self.adblock_custom_rules,
+            "rss_watch_feeds": list(self.rss_watch_feeds[:50]),
             "cookies_file": self.cookies_file,
             "cookies_browser": self.cookies_browser,
             "speed_limit": self.speed_limit,
@@ -567,6 +585,9 @@ class AppSettings:
             else []
         )
 
+        raw_rss = data.get("rss_watch_feeds")
+        rss_feeds = [str(x).strip() for x in raw_rss if str(x).strip().startswith(("http://", "https://"))][:50] if isinstance(raw_rss, list) else []
+
         raw_watch = data.get("watched_playlists")
         watched = (
             [WatchedPlaylist.from_dict(x) for x in raw_watch if isinstance(x, dict) and x.get("url")]
@@ -588,6 +609,16 @@ class AppSettings:
             pl_max = max(0, int(data.get("playlist_max_items") or 0))
         except Exception:
             pl_max = 0
+
+        try:
+            retry_n = max(0, min(5, int(data.get("auto_retry_count", 3))))
+        except Exception:
+            retry_n = 3
+
+        try:
+            last_upd_ts = float(data.get("last_update_check_ts") or 0.0)
+        except Exception:
+            last_upd_ts = 0.0
 
         return cls(
             default_format=safe_enum(AudioFormat, data.get("default_format"), AudioFormat.MP3),
@@ -629,6 +660,15 @@ class AppSettings:
             adblock_whitelist=wl,
             browser_bookmarks=bms,
             browser_history=bhist,
+            auto_check_updates=bool(data.get("auto_check_updates", True)),
+            auto_update_ytdlp=bool(data.get("auto_update_ytdlp", True)),
+            auto_update_adblock=bool(data.get("auto_update_adblock", True)),
+            skipped_version=str(data.get("skipped_version") or "").strip(),
+            last_update_check_ts=last_upd_ts,
+            auto_start_windows=bool(data.get("auto_start_windows", False)),
+            auto_retry_count=retry_n,
+            adblock_custom_rules=str(data.get("adblock_custom_rules") or ""),
+            rss_watch_feeds=rss_feeds,
             cookies_file=str(data.get("cookies_file", "")),
             cookies_browser=str(data.get("cookies_browser", "")),
             speed_limit=str(data.get("speed_limit", "")),

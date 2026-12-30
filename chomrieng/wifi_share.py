@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import io
+import json
 import mimetypes
 import socket
 import threading
@@ -38,11 +39,17 @@ def make_qr_png_bytes(text: str) -> bytes | None:
 
 
 class WifiShareServer:
-    """Lightweight LAN HTTP server so phones can browse & download tracks over Wi-Fi."""
+    """Lightweight LAN HTTP server so phones can download tracks AND beam links to Desktop over Wi-Fi."""
 
-    def __init__(self, get_tracks: Callable[[], list[DownloadedTrack]], port: int = 0) -> None:
+    def __init__(
+        self,
+        get_tracks: Callable[[], list[DownloadedTrack]],
+        port: int = 0,
+        on_link_received: Callable[[str, str], None] | None = None,
+    ) -> None:
         self._get_tracks = get_tracks
         self._port = port
+        self._on_link_received = on_link_received
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.url = ""
@@ -61,8 +68,46 @@ class WifiShareServer:
             def log_message(self, format: str, *args) -> None:  # noqa: A002
                 return
 
+            def do_POST(self) -> None:
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path != "/send-link":
+                    self.send_error(404, "Not found")
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    raw = self.rfile.read(min(length, 65536)).decode("utf-8", "ignore")
+                    data = json.loads(raw) if raw.strip().startswith("{") else {}
+                    url = str(data.get("url") or "").strip()
+                    title = str(data.get("title") or "").strip()
+                    if not url.lower().startswith(("http://", "https://")):
+                        raise ValueError("Invalid URL")
+                    if server_ref._on_link_received is not None:
+                        server_ref._on_link_received(url, title)
+                    body = json.dumps({"ok": True, "url": url}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except Exception as exc:
+                    body = json.dumps({"ok": False, "error": str(exc)}).encode("utf-8")
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
             def do_GET(self) -> None:
                 parsed = urllib.parse.urlparse(self.path)
+                if parsed.path == "/ping":
+                    body = json.dumps({"ok": True, "app": "KHUN Download Manager"}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
                 if parsed.path == "/":
                     tracks = server_ref._get_tracks()
                     rows = []
@@ -76,21 +121,40 @@ class WifiShareServer:
                             f'<span>{html.escape(t.artist)} • {html.escape(t.format.upper())} {html.escape(sz)}</span></div>'
                             f'<a class="btn" href="/dl/{i}">⬇ Download</a></div>'
                         )
-                    body_html = "\n".join(rows) if rows else '<p class="empty">No downloaded tracks yet.</p>'
+                    body_html = "\n".join(rows) if rows else '<p class="empty">No downloaded files yet.</p>'
                     page = f"""<!doctype html>
 <html lang="km"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Chomrieng DL — Wi-Fi Share</title>
+<title>KHUN Download Manager — Wi-Fi Sync &amp; Share</title>
 <style>
-body{{font-family:system-ui,-apple-system,sans-serif;background:#0f1117;color:#f3f4f6;margin:0;padding:16px;}}
-h1{{font-size:20px;margin:0 0 14px;color:#ff4b6e;}}
-.item{{display:flex;align-items:center;justify-content:space-between;background:#181b25;border:1px solid #2a2f3f;border-radius:12px;padding:12px;margin-bottom:10px;gap:10px;}}
+body{{font-family:system-ui,-apple-system,sans-serif;background:#0b0f1a;color:#f1f5f9;margin:0;padding:16px;}}
+h1{{font-size:20px;margin:0 0 12px;color:#3b82f6;}}
+.card{{background:#141b2d;border:1px solid #2b3759;border-radius:12px;padding:12px;margin-bottom:14px;display:flex;gap:8px;}}
+input{{flex:1;background:#0b0f1a;color:#f1f5f9;border:1px solid #2b3759;border-radius:8px;padding:9px 10px;font-size:14px;}}
+.item{{display:flex;align-items:center;justify-content:space-between;background:#141b2d;border:1px solid #2b3759;border-radius:12px;padding:12px;margin-bottom:10px;gap:10px;}}
 .meta{{display:flex;flex-direction:column;min-width:0;}}
 .meta b{{font-size:14px;word-break:break-word;}}
-.meta span{{font-size:12px;color:#9ca3af;margin-top:3px;}}
-.btn{{background:#ff4b6e;color:#fff;text-decoration:none;padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600;white-space:nowrap;}}
-.empty{{color:#9ca3af;text-align:center;margin-top:40px;}}
-</style></head><body><h1>🎵 ចម្រៀង DL — Wi-Fi Share</h1>{body_html}</body></html>"""
+.meta span{{font-size:12px;color:#94a3b8;margin-top:3px;}}
+.btn{{background:linear-gradient(135deg,#2563eb,#7c3aed);color:#fff;text-decoration:none;border:none;padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;}}
+.empty{{color:#94a3b8;text-align:center;margin-top:32px;}}
+</style></head><body>
+<h1>⚡ KHUN Download Manager — Wi-Fi Sync &amp; Share</h1>
+<div class="card">
+  <input id="u" type="url" placeholder="Paste link to send to PC...">
+  <button class="btn" onclick="sendLink()">Send to PC</button>
+</div>
+<div id="msg" style="font-size:12px;color:#2dd4bf;margin-bottom:10px;"></div>
+{body_html}
+<script>
+async function sendLink(){{
+  const u=document.getElementById('u').value.trim();
+  if(!u)return;
+  const r=await fetch('/send-link',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{url:u}})}});
+  const j=await r.json();
+  document.getElementById('msg').textContent=j.ok?'✓ Sent to PC queue!':('Error: '+(j.error||'failed'));
+  if(j.ok)document.getElementById('u').value='';
+}}
+</script></body></html>"""
                     data = page.encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")

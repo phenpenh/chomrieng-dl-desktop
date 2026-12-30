@@ -252,6 +252,25 @@ class AppStrings:
     site_rules_btn: str
     close: str
     download_now: str
+    # v6.0.0 Phase 11-13 strings
+    auto_update_title: str
+    auto_check_updates_label: str
+    auto_update_ytdlp_label: str
+    auto_update_adblock_label: str
+    auto_start_label: str
+    auto_retry_label: str
+    update_dialog_title: str
+    update_now_btn: str
+    remind_later_btn: str
+    skip_version_btn: str
+    update_sha_verified: str
+    adblock_pause_5m: str
+    adblock_resume: str
+    adblock_custom_rules_btn: str
+    rss_watcher_btn: str
+    rss_watcher_title: str
+    diagnostics_btn: str
+    diagnostics_saved_msg: str
 
 
 KHMER = AppStrings(
@@ -353,7 +372,7 @@ KHMER = AppStrings(
     ffmpeg_missing="រកមិនឃើញ",
     deno_ready="រួចរាល់",
     deno_missing="រកមិនឃើញ",
-    version_label="KHUN Download Manager v5.0.0",
+    version_label="KHUN Download Manager v6.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC រក្សាគុណភាពដើមដោយស្វ័យប្រវត្តិ",
     playlist_title="បទក្នុង Playlist",
@@ -495,6 +514,24 @@ KHMER = AppStrings(
     site_rules_btn="កែ Custom Site Rules (JSON)",
     close="បិទ",
     download_now="ទាញយកឥឡូវ",
+    auto_update_title="Auto-Update & ស្វ័យប្រវត្តិកម្ម",
+    auto_check_updates_label="ពិនិត្យ Update កម្មវិធីស្វ័យប្រវត្តិពេលបើក (1 ដង/ថ្ងៃ)",
+    auto_update_ytdlp_label="Auto-update sidecar yt-dlp.exe ពេលបើក",
+    auto_update_adblock_label="Auto-update AdBlock Filter Lists ពេលបើក",
+    auto_start_label="បើកកម្មវិធីស្វ័យប្រវត្តិពេលចូល Windows",
+    auto_retry_label="ចំនួនដង Retry ស្វ័យប្រវត្តិពេលដាច់អ៊ីនធឺណិត (0-5)",
+    update_dialog_title="មាន KHUN Download Manager ជំនាន់ថ្មី!",
+    update_now_btn="ទាញយក & ដំឡើងឥឡូវ",
+    remind_later_btn="រំលឹកពេលក្រោយ",
+    skip_version_btn="រំលងជំនាន់នេះ",
+    update_sha_verified="SHA-256 ផ្ទៀងផ្ទាត់រួច",
+    adblock_pause_5m="ផ្អាក AdBlock 5 នាទី",
+    adblock_resume="បើក AdBlock វិញ",
+    adblock_custom_rules_btn="កែ Custom AdBlock Rules",
+    rss_watcher_btn="RSS / YouTube Channel Watcher",
+    rss_watcher_title="តាមដាន Channel / RSS Feeds",
+    diagnostics_btn="នាំចេញ Diagnostics (.zip)",
+    diagnostics_saved_msg="បានរក្សាទុក Diagnostics៖ {path}",
 )
 
 
@@ -597,7 +634,7 @@ ENGLISH = AppStrings(
     ffmpeg_missing="Not found",
     deno_ready="Ready",
     deno_missing="Not found",
-    version_label="KHUN Download Manager v5.0.0",
+    version_label="KHUN Download Manager v6.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC keeps original lossless quality automatically",
     playlist_title="Playlist Items",
@@ -739,6 +776,24 @@ ENGLISH = AppStrings(
     site_rules_btn="Edit Custom Site Rules (JSON)",
     close="Close",
     download_now="Download Now",
+    auto_update_title="Auto-Update & Automation",
+    auto_check_updates_label="Auto-check app updates on launch (daily)",
+    auto_update_ytdlp_label="Auto-update sidecar yt-dlp.exe on launch",
+    auto_update_adblock_label="Auto-update AdBlock filter lists on launch",
+    auto_start_label="Launch automatically when Windows starts",
+    auto_retry_label="Auto-retry count on network drop (0–5)",
+    update_dialog_title="New KHUN Download Manager Available!",
+    update_now_btn="Download & Install Now",
+    remind_later_btn="Remind Later",
+    skip_version_btn="Skip This Version",
+    update_sha_verified="SHA-256 Verified",
+    adblock_pause_5m="Pause AdBlock (5 min)",
+    adblock_resume="Resume AdBlock",
+    adblock_custom_rules_btn="Edit Custom AdBlock Rules",
+    rss_watcher_btn="RSS / YouTube Channel Watcher",
+    rss_watcher_title="Watched Channels / RSS Feeds",
+    diagnostics_btn="Export Diagnostics (.zip)",
+    diagnostics_saved_msg="Saved diagnostics report: {path}",
 )
 
 

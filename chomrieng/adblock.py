@@ -267,10 +267,35 @@ class AdBlockEngine:
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False)
     _last_updated: str = field(default="", init=False, repr=False)
     _loaded_cache: bool = field(default=False, init=False, repr=False)
+    _paused_until: float = field(default=0.0, init=False, repr=False)
+    _custom_rules: str = field(default="", init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.reset_to_builtin()
         self.load_cache()
+
+    def pause_for_seconds(self, seconds: float = 300.0) -> None:
+        with self._lock:
+            self._paused_until = time.time() + max(0.0, float(seconds))
+
+    def resume(self) -> None:
+        with self._lock:
+            self._paused_until = 0.0
+
+    def is_paused(self) -> bool:
+        with self._lock:
+            return self._paused_until > time.time()
+
+    def pause_remaining_sec(self) -> int:
+        with self._lock:
+            return max(0, int(self._paused_until - time.time()))
+
+    def set_custom_rules(self, rules_text: str) -> int:
+        with self._lock:
+            self._custom_rules = (rules_text or "").strip()
+        self.reset_to_builtin()
+        self.load_cache()
+        return self.parse_filter_text(self._custom_rules) if self._custom_rules else 0
 
     def reset_to_builtin(self) -> None:
         with self._lock:
@@ -435,7 +460,7 @@ class AdBlockEngine:
         return added, "; ".join(errors)
 
     def should_block(self, url: str, page_url: str = "", resource_type: str = "") -> bool:
-        if not self.enabled:
+        if not self.enabled or self.is_paused():
             return False
         raw = (url or "").strip()
         if not raw or raw.startswith(("data:", "blob:", "about:", "chrome:", "file:")):
@@ -483,7 +508,7 @@ class AdBlockEngine:
             return False
 
     def get_cosmetic_css(self, page_url: str) -> str:
-        if not self.enabled or (page_url and self.is_whitelisted(page_url)):
+        if not self.enabled or self.is_paused() or (page_url and self.is_whitelisted(page_url)):
             return ""
         host = _extract_host(page_url)
         with self._lock:

@@ -274,7 +274,7 @@ def test_khun_v2_rebrand_categories_and_direct_url_detection():
     from chomrieng.models import FileCategory, classify_file_category, is_direct_file_url
 
     assert APP_NAME == "KHUN Download Manager"
-    assert APP_VERSION == "5.0.0"
+    assert APP_VERSION == "6.0.0"
 
     assert is_direct_file_url("https://example.com/files/archive.zip")
     assert is_direct_file_url("https://cdn.example.org/videos/movie.mp4?token=1")
@@ -571,6 +571,106 @@ example.org##.custom-ad-banner
     assert loaded.adblock_whitelist == ["trusted.example.com"]
     assert loaded.browser_bookmarks[0]["url"] == "https://www.youtube.com"
     assert loaded.browser_history[0]["title"] == "Test"
+
+
+def test_v6_autoupdate_pause_rss_diagnostics_and_lan_sync(tmp_path: Path):
+    import json
+    import zipfile
+    import requests
+    from chomrieng.adblock import AdBlockEngine
+    from chomrieng.diagnostics import export_diagnostics_zip, sanitize_settings_dict
+    from chomrieng.rss_watcher import parse_feed_xml
+    from chomrieng.updater import (
+        compute_file_sha256,
+        parse_sha256_sums,
+        should_auto_check,
+        verify_file_sha256,
+    )
+    from chomrieng.wifi_share import WifiShareServer
+
+    # 1. Updater SHA-256 + auto-check interval
+    sample_file = tmp_path / "KHUN-Download-Manager-Setup-v6.0.0.exe"
+    sample_file.write_bytes(b"khun-installer-payload-v6")
+    digest = compute_file_sha256(sample_file)
+    sums_text = f"{digest}  KHUN-Download-Manager-Setup-v6.0.0.exe\n"
+    assert parse_sha256_sums(sums_text, "KHUN-Download-Manager-Setup-v6.0.0.exe") == digest
+    assert verify_file_sha256(sample_file, digest) is True
+    assert verify_file_sha256(sample_file, "0" * 64) is False
+    assert should_auto_check(0.0, 24.0, now_ts=1000.0) is True
+    assert should_auto_check(1000.0, 24.0, now_ts=1000.0 + 3600.0) is False
+    assert should_auto_check(1000.0, 24.0, now_ts=1000.0 + 25 * 3600.0) is True
+
+    # 2. AdBlock pause timer + custom rules
+    ab = AdBlockEngine(enabled=True)
+    ab.set_custom_rules("||mycustomad.test^")
+    assert ab.should_block("https://sub.mycustomad.test/banner.js", "https://example.com/")
+    ab.pause_for_seconds(300)
+    assert ab.is_paused() is True
+    assert not ab.should_block("https://popads.net/pop.js", "https://example.com/")
+    ab.resume()
+    assert ab.is_paused() is False
+    assert ab.should_block("https://popads.net/pop.js", "https://example.com/")
+
+    # 3. RSS / Atom YouTube channel parser
+    atom_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <title>KHUN Channel</title>
+      <entry>
+        <title>New Video 2026</title>
+        <link rel="alternate" href="https://www.youtube.com/watch?v=xyz123"/>
+        <published>2026-12-30T00:00:00Z</published>
+      </entry>
+    </feed>"""
+    atom_items = parse_feed_xml(atom_xml)
+    assert len(atom_items) == 1
+    assert atom_items[0].url == "https://www.youtube.com/watch?v=xyz123"
+    assert atom_items[0].feed_title == "KHUN Channel"
+
+    # 4. Diagnostics zip redaction
+    s = AppSettings(
+        bridge_token="super-secret-token",
+        proxy_url="http://user:pass@proxy.example.com:8080",
+        cookies_file="/path/to/cookies.txt",
+        browser_history=[{"title": "Private", "url": "https://secret.example"}],
+        auto_check_updates=True,
+        auto_retry_count=4,
+        skipped_version="6.0.1",
+        rss_watch_feeds=["https://www.youtube.com/feeds/videos.xml?channel_id=UC123"],
+    )
+    san = sanitize_settings_dict(s)
+    assert san["bridge_token"] == "<redacted>"
+    assert "pass@" not in san["proxy_url"]
+    assert "browser_history" not in san
+    diag_zip = export_diagnostics_zip(tmp_path / "diag.zip", s, [], ytdlp_version="2026.12.01", ffmpeg_found=True)
+    with zipfile.ZipFile(diag_zip, "r") as zf:
+        names = set(zf.namelist())
+        assert {"summary.json", "settings_sanitized.json", "failed_tasks.json"} <= names
+        assert json.loads(zf.read("summary.json"))["version"] == "6.0.0"
+
+    # 5. LAN WifiShareServer /send-link endpoint
+    received = []
+    ws = WifiShareServer(lambda: [], port=0, on_link_received=lambda u, t: received.append((u, t)))
+    base = ws.start()
+    try:
+        r = requests.post(
+            f"{base}/send-link",
+            json={"url": "https://example.com/phone_video.mp4", "title": "From Phone"},
+            timeout=5,
+        )
+        assert r.status_code == 200
+        assert received == [("https://example.com/phone_video.mp4", "From Phone")]
+    finally:
+        ws.stop()
+
+    # 6. AppSettings v6 roundtrip
+    st = Storage(base_dir=tmp_path)
+    st.save_settings(s)
+    loaded = st.load_settings()
+    assert loaded.auto_check_updates is True
+    assert loaded.auto_retry_count == 4
+    assert loaded.skipped_version == "6.0.1"
+    assert loaded.rss_watch_feeds == ["https://www.youtube.com/feeds/videos.xml?channel_id=UC123"]
+
 
 
 

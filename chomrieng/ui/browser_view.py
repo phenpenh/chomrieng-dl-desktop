@@ -318,6 +318,7 @@ class BrowserView(QWidget):
     history_changed = Signal(list)
     adblock_state_changed = Signal(bool, list)  # enabled, whitelist
     update_filters_requested = Signal()
+    custom_rules_requested = Signal()
 
     # Internal thread-safe bridge signals from QWebEngineUrlRequestInterceptor
     ad_blocked_tick = Signal()
@@ -691,6 +692,9 @@ class BrowserView(QWidget):
         cur_url = v.url().toString() if v else ""
         if not self.adblock.enabled:
             self.btn_shield.setText("🛡 OFF")
+        elif self.adblock.is_paused():
+            mins = max(1, (self.adblock.pause_remaining_sec() + 59) // 60)
+            self.btn_shield.setText(f"🛡 {mins}m")
         elif cur_url and self.adblock.is_whitelisted(cur_url):
             self.btn_shield.setText("🛡 WL")
         else:
@@ -718,7 +722,13 @@ class BrowserView(QWidget):
         )
         toggle_act.triggered.connect(self._toggle_adblock_global)
 
-        wl_act = None
+        if self.adblock.is_paused():
+            pause_act = menu.addAction(self._s.adblock_resume)
+            pause_act.triggered.connect(self._resume_adblock)
+        else:
+            pause_act = menu.addAction(self._s.adblock_pause_5m)
+            pause_act.triggered.connect(self._pause_adblock_5m)
+
         if cur_url.startswith(("http://", "https://")):
             is_wl = self.adblock.is_whitelisted(cur_url)
             wl_act = menu.addAction(
@@ -726,9 +736,26 @@ class BrowserView(QWidget):
             )
             wl_act.triggered.connect(lambda: self._toggle_site_whitelist(cur_url))
 
+        custom_act = menu.addAction(self._s.adblock_custom_rules_btn)
+        custom_act.triggered.connect(lambda: self.custom_rules_requested.emit())
+
         upd_act = menu.addAction(self._s.adblock_update_btn)
         upd_act.triggered.connect(lambda: self.update_filters_requested.emit())
         menu.exec(self.btn_shield.mapToGlobal(self.btn_shield.rect().bottomLeft()))
+
+    def _pause_adblock_5m(self) -> None:
+        self.adblock.pause_for_seconds(300.0)
+        self._refresh_shield_badge()
+        v = self._cur_view()
+        if v:
+            v.reload()
+
+    def _resume_adblock(self) -> None:
+        self.adblock.resume()
+        self._refresh_shield_badge()
+        v = self._cur_view()
+        if v:
+            v.reload()
 
     def _toggle_adblock_global(self) -> None:
         self.adblock.enabled = not self.adblock.enabled

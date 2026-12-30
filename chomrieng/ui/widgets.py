@@ -19,9 +19,11 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSlider,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -1258,6 +1260,130 @@ class LiveRecorderDialog(QDialog):
             self.title_edit.text().strip() or "live_stream",
             self.ref_edit.text().strip(),
         )
+
+
+class UpdateDialog(QDialog):
+    """Auto-Update dialog with What's New, SHA-256 badge, Update Now / Remind Later / Skip Version."""
+
+    def __init__(self, parent: QWidget, info, strings: AppStrings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(strings.update_dialog_title)
+        self.setMinimumWidth(520)
+        self.action = "later"  # update | later | skip
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(12)
+
+        hdr = QLabel(f"v{info.current_version}  →  v{info.latest_version}")
+        hdr.setStyleSheet("font-size: 16px; font-weight: 700; color: #3B82F6;")
+        layout.addWidget(hdr)
+
+        if getattr(info, "sha256", ""):
+            sha_lbl = QLabel(f"✓ {strings.update_sha_verified}: {info.sha256[:16]}…")
+            sha_lbl.setStyleSheet("color: #2DD4BF; font-size: 12px;")
+            layout.addWidget(sha_lbl)
+
+        notes = QTextEdit()
+        notes.setReadOnly(True)
+        notes.setMinimumHeight(140)
+        notes.setPlainText(info.notes or f"KHUN Download Manager v{info.latest_version}")
+        layout.addWidget(notes)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setVisible(False)
+        layout.addWidget(self.progress)
+
+        btns = QHBoxLayout()
+        skip_btn = QPushButton(strings.skip_version_btn)
+        skip_btn.setObjectName("SecondaryBtn")
+        skip_btn.clicked.connect(lambda: self._finish("skip"))
+        later_btn = QPushButton(strings.remind_later_btn)
+        later_btn.setObjectName("SecondaryBtn")
+        later_btn.clicked.connect(lambda: self._finish("later"))
+        upd_btn = QPushButton(strings.update_now_btn)
+        upd_btn.setObjectName("PrimaryBtn")
+        upd_btn.clicked.connect(lambda: self._finish("update"))
+        btns.addWidget(skip_btn)
+        btns.addStretch(1)
+        btns.addWidget(later_btn)
+        btns.addWidget(upd_btn)
+        layout.addLayout(btns)
+
+    def _finish(self, act: str) -> None:
+        self.action = act
+        self.accept()
+
+
+class CustomRulesDialog(QDialog):
+    """Editor for user custom EasyList/ABP AdBlock rules."""
+
+    def __init__(self, parent: QWidget, rules_text: str, strings: AppStrings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(strings.adblock_custom_rules_btn)
+        self.resize(520, 380)
+        layout = QVBoxLayout(self)
+        hint = QLabel("One rule per line: ||ads.example.com^   @@||safe.example.com^   site.com##.banner")
+        hint.setWordWrap(True)
+        hint.setObjectName("MutedText")
+        layout.addWidget(hint)
+        self.editor = QTextEdit()
+        self.editor.setPlainText(rules_text or "")
+        layout.addWidget(self.editor, 1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel_btn = QPushButton(strings.cancel)
+        cancel_btn.setObjectName("SecondaryBtn")
+        cancel_btn.clicked.connect(self.reject)
+        save_btn = QPushButton("Save")
+        save_btn.setObjectName("PrimaryBtn")
+        save_btn.clicked.connect(self.accept)
+        row.addWidget(cancel_btn)
+        row.addWidget(save_btn)
+        layout.addLayout(row)
+
+    def rules_text(self) -> str:
+        return self.editor.toPlainText().strip()
+
+
+class RssWatcherDialog(QDialog):
+    """Manage YouTube Channel / RSS feed URLs and trigger immediate sync."""
+
+    def __init__(self, parent: QWidget, feeds: list[str], strings: AppStrings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(strings.rss_watcher_title)
+        self.resize(560, 400)
+        layout = QVBoxLayout(self)
+        hint = QLabel(
+            "One RSS/Atom URL per line (e.g. https://www.youtube.com/feeds/videos.xml?channel_id=UC...):"
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("MutedText")
+        layout.addWidget(hint)
+        self.editor = QTextEdit()
+        self.editor.setPlainText("\n".join(feeds or []))
+        layout.addWidget(self.editor, 1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel_btn = QPushButton(strings.cancel)
+        cancel_btn.setObjectName("SecondaryBtn")
+        cancel_btn.clicked.connect(self.reject)
+        sync_btn = QPushButton("Save & Fetch Latest")
+        sync_btn.setObjectName("PrimaryBtn")
+        sync_btn.clicked.connect(self.accept)
+        row.addWidget(cancel_btn)
+        row.addWidget(sync_btn)
+        layout.addLayout(row)
+
+    def feeds(self) -> list[str]:
+        return [
+            line.strip()
+            for line in self.editor.toPlainText().splitlines()
+            if line.strip().startswith(("http://", "https://"))
+        ][:50]
+
 
 
 
