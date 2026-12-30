@@ -59,16 +59,16 @@ jobs:
         shell: pwsh
         run: |
           $readme = @"
-          KHUN Download Manager v7.0.0 (Windows x64 — All-in-One)
+          KHUN Download Manager v8.0.0 (Windows x64 — All-in-One)
           -------------------------------------------------------
           1. Keep all files inside this folder together.
           2. Double-click KHUNDownloadManager.exe to launch.
-          3. Includes Background Pre-Download + Restart-to-Update, Rollback Guard,
-             Embed Player Sniffer, HLS Quality Picker, Anti-Redirect Shield,
-             Smart Bandwidth Scheduler, SHA-256 Duplicate Finder, Encrypted Backup (.khunbak),
-             Khmer Font Scaling & Keyboard Shortcuts Cheat Sheet!
+          3. Includes real Khmer UI Font Scaling, always-visible Sidebar Check Update button,
+             1-click Update All (App + yt-dlp + AdBlock), Auto-Retry with backoff,
+             Smart Bandwidth Scheduler wiring, Session Hint Browser Banner,
+             Background Pre-Download + Restart-to-Update, Embed Sniffer & Encrypted Backup!
           4. Browser Extension Companion is included inside browser_extension\.
-          5. Use KHUN-Download-Manager-Setup-v7.0.0.exe to auto-register Native Messaging
+          5. Use KHUN-Download-Manager-Setup-v8.0.0.exe to auto-register Native Messaging
              (zero manual Token copy!), khundm:// protocol handler, and Extension Setup Wizard.
           "@
           Set-Content -Path "dist\KHUNDownloadManager\HOW_TO_RUN.txt" -Value $readme -Encoding UTF8
@@ -76,7 +76,7 @@ jobs:
             Copy-Item -Path "browser_extension" -Destination "dist\KHUNDownloadManager\browser_extension" -Recurse -Force
           }
           Compress-Archive -Path "dist\KHUNDownloadManager\*" -DestinationPath "KHUN-Download-Manager-Windows-x64.zip" -Force
-          Compress-Archive -Path "browser_extension\*" -DestinationPath "KHUN-Browser-Extension-v7.0.0.zip" -Force
+          Compress-Archive -Path "browser_extension\*" -DestinationPath "KHUN-Browser-Extension-v8.0.0.zip" -Force
 
       - name: Build Windows Installer (Setup.exe) with Inno Setup
         shell: pwsh
@@ -92,10 +92,10 @@ jobs:
             }
           }
           & $iscc installer.iss
-          $exe = "installer_out\KHUN-Download-Manager-Setup-v7.0.0.exe"
+          $exe = "installer_out\KHUN-Download-Manager-Setup-v8.0.0.exe"
           Get-Item $exe | Select-Object Name, Length
           $lines = @()
-          foreach ($f in @($exe, "KHUN-Download-Manager-Windows-x64.zip", "KHUN-Browser-Extension-v7.0.0.zip")) {
+          foreach ($f in @($exe, "KHUN-Download-Manager-Windows-x64.zip", "KHUN-Browser-Extension-v8.0.0.zip")) {
             $h = (Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLower()
             $bn = [System.IO.Path]::GetFileName($f)
             $lines += "$h  $bn"
@@ -106,28 +106,28 @@ jobs:
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: KHUN-Download-Manager-v7.0.0
+          name: KHUN-Download-Manager-v8.0.0
           path: |
             KHUN-Download-Manager-Windows-x64.zip
-            KHUN-Browser-Extension-v7.0.0.zip
-            installer_out\KHUN-Download-Manager-Setup-v7.0.0.exe
+            KHUN-Browser-Extension-v8.0.0.zip
+            installer_out\KHUN-Download-Manager-Setup-v8.0.0.exe
             SHA256SUMS.txt
           retention-days: 30
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v7.0.0
-          name: "KHUN Download Manager v7.0.0 (Restart-to-Update + Embed Sniffer + Encrypted Backup)"
+          tag_name: v8.0.0
+          name: "KHUN Download Manager v8.0.0 (UI Polish + Font Scale + Update All + Bug Fixes)"
           body: |
-            ### New in v7.0.0 — Phases 14, 15 & 16
-            - **Zero-Touch Auto-Update & Rollback Guard:** Optional silent background pre-download with Chrome-style **Restart to Update** top banner + rollback marker protection + `SHA256SUMS.txt` verification.
-            - **Smart Browser & Embed Sniffer:** Scans JWPlayer / Plyr / Video.js / DPlayer / `iframe` embeds, anti-redirect guard, **Session Hint Banner** (1-click open verification/login sites in In-App Browser), and **HLS `.m3u8` Quality Picker** right inside Detected Media!
-            - **Speed, Storage & Security:** **Smart Bandwidth Scheduler** (daytime throttle / full-speed overnight), **SHA-256 Duplicate File Hash Finder**, **Passphrase-Encrypted Backup (`.khunbak` PBKDF2 + Encrypt-then-MAC)**, **Khmer Font Scaling**, and **Keyboard Shortcuts Cheat Sheet**.
+            ### New in v8.0.0 — Audit Fixes, Khmer UI & Font Scale
+            - **Real Khmer UI Font Scaling:** `ui_font_scale` now scales every QSS font size and button/input padding for crisp Khmer subscript readability.
+            - **Always-Visible Auto-Update Controls:** Added compact **⟳ v8.0.0 Check Update** button at the bottom of the Sidebar + **1-click Update All** (App + `yt-dlp.exe` + AdBlock EasyList) in Settings.
+            - **Bug Fixes & Wiring:** Fixed `effective_speed_limit()` bandwidth scheduler wiring, implemented `auto_retry_count` exponential backoff on transient failures, wired clickable **Session Hint → Open in In-App Browser** banner, fixed Bridge `/health` reporting `APP_VERSION` (`8.0.0`), cleaned up `QWebEnginePage` teardown warnings, and localized remaining dialogs/toasts to Khmer & English.
           files: |
             KHUN-Download-Manager-Windows-x64.zip
-            KHUN-Browser-Extension-v7.0.0.zip
-            installer_out\KHUN-Download-Manager-Setup-v7.0.0.exe
+            KHUN-Browser-Extension-v8.0.0.zip
+            installer_out\KHUN-Download-Manager-Setup-v8.0.0.exe
             SHA256SUMS.txt
           draft: false
           prerelease: false

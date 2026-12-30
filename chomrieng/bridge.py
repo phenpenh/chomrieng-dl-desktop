@@ -6,6 +6,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
+from . import APP_VERSION
+
 
 class BrowserBridgeServer:
     """Localhost-only HTTP bridge (127.0.0.1) for the KHUN Browser Extension."""
@@ -69,7 +71,7 @@ class BrowserBridgeServer:
                 if path == "/health":
                     self._send_json(
                         200,
-                        {"ok": True, "app": "KHUN Download Manager", "version": "3.0.0"},
+                        {"ok": True, "app": "KHUN Download Manager", "version": APP_VERSION},
                     )
                     return
                 self._send_json(404, {"ok": False, "error": "Not found"})

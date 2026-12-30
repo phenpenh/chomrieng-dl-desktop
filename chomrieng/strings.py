@@ -283,6 +283,29 @@ class AppStrings:
     enc_backup_export_btn: str
     enc_backup_import_btn: str
     shortcuts_btn: str
+    # v8.0.0 UI Polish & Localization strings
+    sidebar_update_btn: str
+    update_all_btn: str
+    update_all_started: str
+    auto_retry_toast: str
+    save_btn: str
+    save_and_fetch_btn: str
+    run_ffmpeg_btn: str
+    custom_rules_hint: str
+    rss_hint: str
+    shortcuts_text: str
+    dup_none_msg: str
+    dup_found_msg: str
+    enc_passphrase_prompt: str
+    enc_passphrase_restore: str
+    enc_saved_toast: str
+    custom_rules_saved_toast: str
+    rss_checking_toast: str
+    downloading_update_toast: str
+    file_not_found_toast: str
+    ext_folder_missing_toast: str
+    session_banner_msg: str
+    default_mode_label: str
 
 
 KHMER = AppStrings(
@@ -384,7 +407,7 @@ KHMER = AppStrings(
     ffmpeg_missing="រកមិនឃើញ",
     deno_ready="រួចរាល់",
     deno_missing="រកមិនឃើញ",
-    version_label="KHUN Download Manager v7.0.0",
+    version_label="KHUN Download Manager v8.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC រក្សាគុណភាពដើមដោយស្វ័យប្រវត្តិ",
     playlist_title="បទក្នុង Playlist",
@@ -555,6 +578,35 @@ KHMER = AppStrings(
     enc_backup_export_btn="Encrypted Backup (.khunbak)",
     enc_backup_import_btn="Restore Encrypted (.khunbak)",
     shortcuts_btn="បញ្ជី Keyboard Shortcuts",
+    sidebar_update_btn="⟳ ពិនិត្យ Update (v{ver})",
+    update_all_btn="Update ទាំងអស់",
+    update_all_started="កំពុងពិនិត្យ & អាប់ដេត App + yt-dlp + AdBlock...",
+    auto_retry_toast="កំពុងសាកល្បងឡើងវិញស្វ័យប្រវត្តិ ({attempt}/{max})៖ {title}",
+    save_btn="រក្សាទុក",
+    save_and_fetch_btn="រក្សាទុក & ទាញយកថ្មី",
+    run_ffmpeg_btn="ដំណើរការ FFmpeg",
+    custom_rules_hint="មួយ Rule ក្នុងមួយបន្ទាត់៖ ||ads.example.com^   @@||safe.example.com^   site.com##.banner",
+    rss_hint="មួយ RSS/Atom URL ក្នុងមួយបន្ទាត់ (ឧ. https://www.youtube.com/feeds/videos.xml?channel_id=UC...):",
+    shortcuts_text=(
+        "Ctrl + V / បិទភ្ជាប់ Link       ស្វែងរក/ទាញយក Link ភ្លាមៗ\n"
+        "Media Play / Pause              ចាក់/ផ្អាកតន្ត្រីក្នុងកម្មវិធី\n"
+        "Media Next / Prev               ប្ដូរបទបន្ទាប់/មុន\n"
+        "Drag & Drop URL                 ទម្លាក់ Link ដើម្បីទាញយក\n"
+        "Double-click Tray icon          បង្ហាញផ្ទាំង KHUN DM វិញ\n"
+        "Enter ក្នុង Address bar         បើក website ឬស្វែងរក Google"
+    ),
+    dup_none_msg="រកមិនឃើញឯកសារស្ទួនទេ (SHA-256)។",
+    dup_found_msg="រកឃើញឯកសារស្ទួន {groups} ក្រុម — អាចសន្សំទំហំ ~{mb:.1f} MB:\n",
+    enc_passphrase_prompt="បញ្ចូលពាក្យសម្ងាត់ Backup (យ៉ាងតិច 4 តួអក្សរ)៖",
+    enc_passphrase_restore="បញ្ចូលពាក្យសម្ងាត់ Backup៖",
+    enc_saved_toast="បានរក្សាទុក Encrypted Backup៖ {name}",
+    custom_rules_saved_toast="បានរក្សាទុក Custom AdBlock rules (+{count})",
+    rss_checking_toast="កំពុងពិនិត្យ RSS feed ចំនួន {count}...",
+    downloading_update_toast="កំពុងទាញយក v{ver}...",
+    file_not_found_toast="រកមិនឃើញឯកសារនៅលើកុំព្យូទ័រទេ។",
+    ext_folder_missing_toast="រកមិនឃើញថត Browser Extension ទេ។",
+    session_banner_msg="Website នេះទាមទារការផ្ទៀងផ្ទាត់ ឬ Login៖",
+    default_mode_label="ទម្រង់ទាញយកលំនាំដើម",
 )
 
 
@@ -657,7 +709,7 @@ ENGLISH = AppStrings(
     ffmpeg_missing="Not found",
     deno_ready="Ready",
     deno_missing="Not found",
-    version_label="KHUN Download Manager v7.0.0",
+    version_label="KHUN Download Manager v8.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC keeps original lossless quality automatically",
     playlist_title="Playlist Items",
@@ -828,6 +880,35 @@ ENGLISH = AppStrings(
     enc_backup_export_btn="Encrypted Backup (.khunbak)",
     enc_backup_import_btn="Restore Encrypted (.khunbak)",
     shortcuts_btn="Keyboard Shortcuts",
+    sidebar_update_btn="⟳ Check Update (v{ver})",
+    update_all_btn="Update All",
+    update_all_started="Checking & updating App + yt-dlp + AdBlock...",
+    auto_retry_toast="Auto-retrying ({attempt}/{max}): {title}",
+    save_btn="Save",
+    save_and_fetch_btn="Save & Fetch Latest",
+    run_ffmpeg_btn="Run FFmpeg",
+    custom_rules_hint="One rule per line: ||ads.example.com^   @@||safe.example.com^   site.com##.banner",
+    rss_hint="One RSS/Atom URL per line (e.g. https://www.youtube.com/feeds/videos.xml?channel_id=UC...):",
+    shortcuts_text=(
+        "Ctrl + V / Paste Link       Resolve URL or playlist immediately\n"
+        "Media Play / Pause          Play / Pause built-in audio player\n"
+        "Media Next / Prev           Skip to next / previous library track\n"
+        "Drag & Drop URL             Queue dropped website links\n"
+        "Double-click tray icon      Restore KHUN Download Manager\n"
+        "Enter in Browser bar        Navigate URL or search Google"
+    ),
+    dup_none_msg="No duplicate files found (SHA-256).",
+    dup_found_msg="Found {groups} duplicate group(s) — ~{mb:.1f} MB reclaimable:\n",
+    enc_passphrase_prompt="Enter backup passphrase (min 4 chars):",
+    enc_passphrase_restore="Enter backup passphrase:",
+    enc_saved_toast="Saved encrypted backup: {name}",
+    custom_rules_saved_toast="Saved custom AdBlock rules (+{count})",
+    rss_checking_toast="Checking {count} RSS feed(s)...",
+    downloading_update_toast="Downloading v{ver}...",
+    file_not_found_toast="File not found on disk.",
+    ext_folder_missing_toast="Extension folder not found.",
+    session_banner_msg="This site needs verification or login:",
+    default_mode_label="Default Mode",
 )
 
 

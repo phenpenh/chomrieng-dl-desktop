@@ -162,6 +162,8 @@ class MainWindow(QMainWindow):
         self._cancel_events: dict[str, threading.Event] = {}
         self._paused_ids: set[str] = set()
         self._active_task_ids: set[str] = set()
+        self._retry_attempts: dict[str, int] = {}
+        self._session_hint_url = ""
         self._search_seq = 0
         self._last_queue_paint = 0.0
         self._last_clip_url = ""
@@ -312,6 +314,26 @@ class MainWindow(QMainWindow):
         self.clip_banner.setVisible(False)
         outer.addWidget(self.clip_banner)
 
+        # v8.0.0 Session Hint Banner (1-click open verification/login URL in In-App Browser)
+        self.session_banner = QFrame()
+        self.session_banner.setObjectName("CardHighlight")
+        sbl = QHBoxLayout(self.session_banner)
+        sbl.setContentsMargins(16, 8, 16, 8)
+        self.session_lbl = QLabel()
+        self.session_lbl.setWordWrap(True)
+        self.session_open_btn = QPushButton()
+        self.session_open_btn.setObjectName("PrimaryBtn")
+        self.session_open_btn.clicked.connect(self._open_session_hint_in_browser)
+        self.session_dismiss_btn = QPushButton("✕")
+        self.session_dismiss_btn.setObjectName("SecondaryBtn")
+        self.session_dismiss_btn.setFixedWidth(32)
+        self.session_dismiss_btn.clicked.connect(lambda: self.session_banner.setVisible(False))
+        sbl.addWidget(self.session_lbl, 1)
+        sbl.addWidget(self.session_open_btn)
+        sbl.addWidget(self.session_dismiss_btn)
+        self.session_banner.setVisible(False)
+        outer.addWidget(self.session_banner)
+
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
@@ -350,6 +372,12 @@ class MainWindow(QMainWindow):
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(lambda: self.toast_lbl.setVisible(False))
+
+        # v8.0.0 Always-visible compact Check Update button in Sidebar
+        self.sidebar_update_btn = QPushButton()
+        self.sidebar_update_btn.setObjectName("SecondaryBtn")
+        self.sidebar_update_btn.clicked.connect(self._check_updates)
+        sl.addWidget(self.sidebar_update_btn)
 
         body.addWidget(sidebar)
 
@@ -525,6 +553,7 @@ class MainWindow(QMainWindow):
 
         self.settings_view.settings_changed.connect(self._on_settings_changed)
         self.settings_view.check_updates_clicked.connect(self._check_updates)
+        self.settings_view.update_all_clicked.connect(self._update_all)
         self.settings_view.export_backup_clicked.connect(self._export_backup)
         self.settings_view.import_backup_clicked.connect(self._import_backup)
         self.settings_view.copy_bridge_token_clicked.connect(self._copy_bridge_token)
@@ -626,11 +655,29 @@ class MainWindow(QMainWindow):
         self.library_view.apply_strings(s, self.settings.output_dir)
         self.settings_view.apply_strings(s)
         self.browser_view.apply_strings(s)
+        self.sidebar_update_btn.setText(s.sidebar_update_btn.format(ver=APP_VERSION))
+        self.session_open_btn.setText(s.session_hint_open_browser)
         self._refresh_tray_labels()
 
     def _apply_theme(self) -> None:
         palette = resolve_palette(self.settings.theme_mode)
-        self.setStyleSheet(build_stylesheet(palette))
+        self.setStyleSheet(build_stylesheet(palette, font_scale=self.settings.ui_font_scale))
+
+    def _effective_speed_limit(self) -> str:
+        return effective_speed_limit(
+            self.settings.speed_limit,
+            self.settings.bandwidth_schedule_enabled,
+            self.settings.bw_day_limit,
+            self.settings.bw_day_start,
+            self.settings.bw_day_end,
+        )
+
+    def _open_session_hint_in_browser(self) -> None:
+        self.session_banner.setVisible(False)
+        url = self._session_hint_url.strip()
+        if url:
+            self.browser_view.open_url_in_browser(url)
+            self._switch_tab(4)
 
     def _on_system_scheme_changed(self, *_) -> None:
         if self.settings.theme_mode == ThemeMode.SYSTEM:
@@ -850,7 +897,7 @@ class MainWindow(QMainWindow):
                     output_dir=self.settings.video_output_dir if self.settings.default_media_mode == MediaMode.VIDEO else self.settings.output_dir,
                     cookies_file=self.settings.cookies_file,
                     cookies_browser=self.settings.cookies_browser,
-                    speed_limit=self.settings.speed_limit,
+                    speed_limit=self._effective_speed_limit(),
                     proxy_url=self.settings.proxy_url,
                     custom_ytdlp_args=self.settings.custom_ytdlp_args,
                 )
@@ -953,7 +1000,7 @@ class MainWindow(QMainWindow):
                 output_dir=target_dir,
                 cookies_file=self.settings.cookies_file,
                 cookies_browser=self.settings.cookies_browser,
-                speed_limit=self.settings.speed_limit,
+                speed_limit=self._effective_speed_limit(),
                 proxy_url=self.settings.proxy_url,
                 custom_ytdlp_args=self.settings.custom_ytdlp_args,
                 trim_start=trim_start,
@@ -1002,7 +1049,7 @@ class MainWindow(QMainWindow):
                 output_dir=self.settings.output_dir,
                 cookies_file=self.settings.cookies_file,
                 cookies_browser=self.settings.cookies_browser,
-                speed_limit=self.settings.speed_limit,
+                speed_limit=self._effective_speed_limit(),
                 proxy_url=self.settings.proxy_url,
                 custom_ytdlp_args=self.settings.custom_ytdlp_args,
             )
@@ -1033,6 +1080,7 @@ class MainWindow(QMainWindow):
     def _start_task(self, task: DownloadTask) -> None:
         task_id = task.task_id
         self._active_task_ids.add(task_id)
+        task.speed_limit = self._effective_speed_limit()
         task.status = DownloadStatus.DOWNLOADING
         task.progress = 0.02
         cancel_ev = threading.Event()
@@ -1073,9 +1121,11 @@ class MainWindow(QMainWindow):
     ) -> None:
         self._active_task_ids.discard(task_id)
         self._cancel_events.pop(task_id, None)
+        s = get_strings(self.settings.language)
         task = next((t for t in self.tasks if t.task_id == task_id), None)
         if task is not None:
             if error == "__CANCELLED__":
+                self._retry_attempts.pop(task_id, None)
                 if task_id in self._paused_ids:
                     self._paused_ids.discard(task_id)
                     task.status = DownloadStatus.PAUSED
@@ -1084,13 +1134,36 @@ class MainWindow(QMainWindow):
                 task.speed = ""
                 task.eta = ""
             elif error:
-                task.status = DownloadStatus.FAILED
                 diag = diagnose_download_error(error)
                 is_km = self.settings.language.value == "km"
-                task.error_message = f"{diag.message(is_km)}\n[{error[:180]}]"
-                task.speed = ""
-                task.eta = ""
+                attempts = self._retry_attempts.get(task_id, 0)
+                max_retries = max(0, min(5, int(self.settings.auto_retry_count)))
+                if diag.suggested_action == "retry" and attempts < max_retries:
+                    self._retry_attempts[task_id] = attempts + 1
+                    delay_ms = min(15000, 2000 * (2 ** attempts))
+                    task.status = DownloadStatus.QUEUED
+                    task.error_message = f"{diag.message(is_km)} (Retry {attempts + 1}/{max_retries})"
+                    task.speed = ""
+                    task.eta = ""
+                    self._show_toast(
+                        s.auto_retry_toast.format(
+                            attempt=attempts + 1, max=max_retries, title=task.track.title[:36]
+                        )
+                    )
+                    QTimer.singleShot(delay_ms, lambda tid=task_id: self._retry_task(tid, reset_count=False))
+                else:
+                    self._retry_attempts.pop(task_id, None)
+                    task.status = DownloadStatus.FAILED
+                    task.error_message = f"{diag.message(is_km)}\n[{error[:180]}]"
+                    task.speed = ""
+                    task.eta = ""
+                    if diag.suggested_action in ("open_browser", "headers"):
+                        self._session_hint_url = task.referer or task.track.url
+                        self.session_lbl.setText(f"{s.session_banner_msg}  {task.track.title[:48]}")
+                        self.session_open_btn.setText(s.session_hint_open_browser)
+                        self.session_banner.setVisible(True)
             else:
+                self._retry_attempts.pop(task_id, None)
                 task.status = DownloadStatus.COMPLETED
                 task.progress = 1.0
                 task.output_path = out_path
@@ -1248,7 +1321,7 @@ class MainWindow(QMainWindow):
             output_dir=target_dir,
             cookies_file=self.settings.cookies_file,
             cookies_browser=self.settings.cookies_browser,
-            speed_limit=self.settings.speed_limit,
+            speed_limit=self._effective_speed_limit(),
             proxy_url=self.settings.proxy_url,
             referer=referer,
             user_agent=user_agent,
@@ -1293,7 +1366,7 @@ class MainWindow(QMainWindow):
         if ext_dir is not None:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(ext_dir)))
         else:
-            self._show_toast("Extension folder not found")
+            self._show_toast(get_strings(self.settings.language).ext_folder_missing_toast)
 
     def _open_extension_wizard(self) -> None:
         s = get_strings(self.settings.language)
@@ -1403,15 +1476,19 @@ class MainWindow(QMainWindow):
             self.queue_view.set_tasks(self.tasks)
             self._refresh_strings()
 
-    def _retry_task(self, task_id: str) -> None:
+    def _retry_task(self, task_id: str, reset_count: bool = True) -> None:
         task = next((t for t in self.tasks if t.task_id == task_id), None)
         if task:
-            task.status = DownloadStatus.QUEUED
-            task.progress = 0.0
-            task.error_message = ""
-            self.queue_view.set_tasks(self.tasks)
-            self._refresh_strings()
-            self._ensure_worker()
+            if reset_count:
+                self._retry_attempts.pop(task_id, None)
+            if task.status in (DownloadStatus.FAILED, DownloadStatus.CANCELLED, DownloadStatus.QUEUED):
+                task.status = DownloadStatus.QUEUED
+                if reset_count:
+                    task.progress = 0.0
+                    task.error_message = ""
+                self.queue_view.set_tasks(self.tasks)
+                self._refresh_strings()
+                self._ensure_worker()
 
     def _retry_all_failed(self) -> None:
         changed = False
@@ -1668,6 +1745,13 @@ class MainWindow(QMainWindow):
         if self.settings.auto_update_ytdlp and sys.platform == "win32":
             self._update_sidecar_ytdlp()
 
+    def _update_all(self) -> None:
+        s = get_strings(self.settings.language)
+        self._show_toast(s.update_all_started)
+        self._check_updates()
+        self._update_adblock_filters()
+        self._update_sidecar_ytdlp()
+
     def _check_updates(self) -> None:
         self._manual_update_check = True
         s = get_strings(self.settings.language)
@@ -1716,7 +1800,7 @@ class MainWindow(QMainWindow):
             if dlg.action != "update":
                 return
             if info.installer_url:
-                self._show_toast(f"Downloading v{info.latest_version}...")
+                self._show_toast(s.downloading_update_toast.format(ver=info.latest_version))
                 expected_sha = info.sha256
 
                 def dl_job() -> None:
@@ -1775,7 +1859,7 @@ class MainWindow(QMainWindow):
             self._toggle_play()
             return
         if not Path(track.file_path).is_file():
-            self._show_toast("File not found on disk.")
+            self._show_toast(get_strings(self.settings.language).file_not_found_toast)
             return
         self._current_track = track
         self.player.setSource(QUrl.fromLocalFile(track.file_path))
@@ -1924,7 +2008,7 @@ class MainWindow(QMainWindow):
             self.settings.adblock_custom_rules = rules_text
             self.storage.save_settings(self.settings)
             added = self.adblock.set_custom_rules(rules_text)
-            self._show_toast(f"Saved custom AdBlock rules (+{added})")
+            self._show_toast(s.custom_rules_saved_toast.format(count=added))
 
     def _open_rss_watcher_dialog(self) -> None:
         s = get_strings(self.settings.language)
@@ -1954,7 +2038,7 @@ class MainWindow(QMainWindow):
                 except Exception:
                     continue
 
-        self._show_toast(f"Checking {len(feeds)} RSS feed(s)...")
+        self._show_toast(s.rss_checking_toast.format(count=len(feeds)))
         _ = existing
         self.pool.start(_FuncTask(job))
 
@@ -2012,12 +2096,12 @@ class MainWindow(QMainWindow):
         folders = [self.settings.output_dir, self.settings.video_output_dir, self.settings.downloads_output_dir]
         groups = find_duplicate_files(folders)
         if not groups:
-            QMessageBox.information(self, s.scan_dups_btn, "No duplicate files found (SHA-256).")
+            QMessageBox.information(self, s.scan_dups_btn, s.dup_none_msg)
             return
         reclaim_mb = total_reclaimable_bytes(groups) / (1024 * 1024)
-        lines = [f"Found {len(groups)} duplicate group(s) — ~{reclaim_mb:.1f} MB reclaimable:\n"]
+        lines = [s.dup_found_msg.format(groups=len(groups), mb=reclaim_mb)]
         for g in groups[:10]:
-            lines.append(f"• {g.sha256[:12]}… ({len(g.files)} copies):")
+            lines.append(f"• {g.sha256[:12]}… ({len(g.files)}):")
             for fp in g.files[:3]:
                 lines.append(f"    {fp}")
         QMessageBox.information(self, s.scan_dups_btn, "\n".join(lines))
@@ -2027,7 +2111,7 @@ class MainWindow(QMainWindow):
 
         s = get_strings(self.settings.language)
         pwd, ok = QInputDialog.getText(
-            self, s.enc_backup_export_btn, "Enter backup passphrase (min 4 chars):", QLineEdit.EchoMode.Password
+            self, s.enc_backup_export_btn, s.enc_passphrase_prompt, QLineEdit.EchoMode.Password
         )
         if not ok or len(pwd) < 4:
             return
@@ -2043,7 +2127,7 @@ class MainWindow(QMainWindow):
         }
         try:
             out = save_encrypted_backup(Path(dest_str), payload, pwd)
-            self._show_toast(f"Saved encrypted backup: {out.name}")
+            self._show_toast(s.enc_saved_toast.format(name=out.name))
         except Exception as exc:
             QMessageBox.warning(self, s.error_occurred, str(exc))
 
@@ -2057,7 +2141,7 @@ class MainWindow(QMainWindow):
         if not src_str:
             return
         pwd, ok = QInputDialog.getText(
-            self, s.enc_backup_import_btn, "Enter backup passphrase:", QLineEdit.EchoMode.Password
+            self, s.enc_backup_import_btn, s.enc_passphrase_restore, QLineEdit.EchoMode.Password
         )
         if not ok or not pwd:
             return

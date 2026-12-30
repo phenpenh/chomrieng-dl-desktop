@@ -863,15 +863,44 @@ class BrowserView(QWidget):
     def cleanup(self) -> None:
         if not WEBENGINE_AVAILABLE or self.tabs is None:
             return
+        try:
+            import shiboken6
+        except Exception:
+            shiboken6 = None
+
         while self.tabs.count() > 0:
             w = self.tabs.widget(0)
             self.tabs.removeTab(0)
             if w is not None:
                 try:
+                    page = w.page()
                     w.setPage(None)
+                    if page is not None:
+                        if shiboken6 is not None and shiboken6.isValid(page):
+                            shiboken6.delete(page)
+                        else:
+                            page.deleteLater()
                 except Exception:
                     pass
-                w.deleteLater()
+                try:
+                    if shiboken6 is not None and shiboken6.isValid(w):
+                        shiboken6.delete(w)
+                    else:
+                        w.deleteLater()
+                except Exception:
+                    pass
+        for attr in ("_incognito_profile", "_profile"):
+            prof = getattr(self, attr, None)
+            if prof is not None:
+                try:
+                    prof.setUrlRequestInterceptor(None)
+                    if shiboken6 is not None and shiboken6.isValid(prof):
+                        shiboken6.delete(prof)
+                    else:
+                        prof.deleteLater()
+                except Exception:
+                    pass
+                setattr(self, attr, None)
 
     def open_url_in_browser(self, url: str) -> None:
         if not WEBENGINE_AVAILABLE:

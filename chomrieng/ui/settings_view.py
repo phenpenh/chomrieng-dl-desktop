@@ -32,6 +32,7 @@ from ..strings import AppStrings
 class SettingsView(QWidget):
     settings_changed = Signal(object)
     check_updates_clicked = Signal()
+    update_all_clicked = Signal()
     export_backup_clicked = Signal()
     import_backup_clicked = Signal()
     copy_bridge_token_clicked = Signal()
@@ -657,6 +658,9 @@ class SettingsView(QWidget):
         self.update_btn = QPushButton()
         self.update_btn.setObjectName("PrimaryBtn")
         self.update_btn.clicked.connect(self.check_updates_clicked.emit)
+        self.update_all_btn = QPushButton()
+        self.update_all_btn.setObjectName("SecondaryBtn")
+        self.update_all_btn.clicked.connect(self.update_all_clicked.emit)
         self.update_ytdlp_btn = QPushButton()
         self.update_ytdlp_btn.setObjectName("SecondaryBtn")
         self.update_ytdlp_btn.clicked.connect(self.update_ytdlp_clicked.emit)
@@ -666,7 +670,10 @@ class SettingsView(QWidget):
         eng_l.addWidget(self.ytdlp_lbl)
         eng_l.addWidget(self.ffmpeg_lbl)
         eng_l.addWidget(self.deno_lbl)
-        eng_l.addWidget(self.update_btn)
+        upd_row = QHBoxLayout()
+        upd_row.addWidget(self.update_btn, 1)
+        upd_row.addWidget(self.update_all_btn, 1)
+        eng_l.addLayout(upd_row)
         eng_l.addWidget(self.update_ytdlp_btn)
         eng_l.addWidget(self.update_status_lbl)
         col.addWidget(eng_card)
@@ -702,7 +709,7 @@ class SettingsView(QWidget):
         self._strings = strings
         self.page_title.setText(strings.tab_settings)
         self.def_title.setText(strings.settings_defaults)
-        self.mode_lbl.setText("Default Mode")
+        self.mode_lbl.setText(strings.default_mode_label)
         self.mode_combo.setItemText(0, strings.mode_video)
         self.mode_combo.setItemText(1, strings.mode_audio)
         self.vfmt_lbl.setText(strings.video_format)
@@ -811,6 +818,7 @@ class SettingsView(QWidget):
             f"JS Runtime: {strings.deno_ready}" if self._deno_found else f"JS Runtime: {strings.deno_missing}"
         )
         self.update_btn.setText(strings.check_updates)
+        self.update_all_btn.setText(strings.update_all_btn)
         self.ver_title.setText(strings.version_label)
         self.about_desc.setText(strings.about_desc)
 

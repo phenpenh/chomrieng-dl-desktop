@@ -102,11 +102,18 @@ def resolve_palette(mode: ThemeMode) -> Palette:
     return DARK_PALETTE if detect_system_dark() else LIGHT_PALETTE
 
 
-def build_stylesheet(p: Palette) -> str:
+def build_stylesheet(p: Palette, font_scale: float = 1.0) -> str:
+    scale = max(0.85, min(1.35, float(font_scale or 1.0)))
+
+    def fs(px: float) -> int:
+        return max(9, int(round(px * scale)))
+
+    pad_v = max(6, int(round(9 * scale)))
+    nav_pad_v = max(8, int(round(10 * scale)))
     return f"""
     QWidget {{
         font-family: "Khmer OS Battambang", "Noto Sans Khmer", "Leelawadee UI", "Segoe UI", "Sans Serif";
-        font-size: 13px;
+        font-size: {fs(13)}px;
         color: {p.text_primary};
     }}
     QMainWindow, QDialog {{
@@ -120,36 +127,36 @@ def build_stylesheet(p: Palette) -> str:
         border-right: 1px solid {p.border};
     }}
     #BrandTitle {{
-        font-size: 18px;
+        font-size: {fs(18)}px;
         font-weight: 700;
         color: {p.text_primary};
     }}
     #BrandSub {{
-        font-size: 11px;
+        font-size: {fs(11)}px;
         color: {p.text_secondary};
     }}
     #PageTitle {{
-        font-size: 22px;
+        font-size: {fs(22)}px;
         font-weight: 700;
         color: {p.text_primary};
     }}
     #SectionTitle {{
-        font-size: 14px;
+        font-size: {fs(14)}px;
         font-weight: 700;
         color: {p.primary};
     }}
     #MutedText {{
         color: {p.text_secondary};
-        font-size: 12px;
+        font-size: {fs(12)}px;
     }}
     #NavButton {{
         background-color: transparent;
         color: {p.text_secondary};
         border: none;
         border-radius: 10px;
-        padding: 10px 14px;
+        padding: {nav_pad_v}px 14px;
         text-align: left;
-        font-size: 13.5px;
+        font-size: {fs(14)}px;
         font-weight: 600;
     }}
     #NavButton:hover {{
@@ -194,7 +201,7 @@ def build_stylesheet(p: Palette) -> str:
         background-color: {p.surface};
         border: 1px solid {p.border};
         border-radius: 12px;
-        padding: 10px 14px;
+        padding: {pad_v}px 14px;
         color: {p.text_primary};
         selection-background-color: {p.primary};
     }}
@@ -206,7 +213,7 @@ def build_stylesheet(p: Palette) -> str:
         color: #FFFFFF;
         border: none;
         border-radius: 10px;
-        padding: 9px 18px;
+        padding: {pad_v}px 18px;
         font-weight: 700;
     }}
     QPushButton#PrimaryBtn:hover {{
@@ -221,7 +228,7 @@ def build_stylesheet(p: Palette) -> str:
         color: {p.text_primary};
         border: 1px solid {p.border};
         border-radius: 10px;
-        padding: 8px 14px;
+        padding: {max(6, pad_v - 1)}px 14px;
         font-weight: 600;
     }}
     QPushButton#SecondaryBtn:hover {{
@@ -252,7 +259,7 @@ def build_stylesheet(p: Palette) -> str:
         background-color: {p.surface_elevated};
         border: 1px solid {p.border};
         border-radius: 10px;
-        padding: 7px 12px;
+        padding: {max(6, pad_v - 1)}px 12px;
         color: {p.text_primary};
     }}
     QComboBox QAbstractItemView {{
@@ -314,7 +321,7 @@ def build_stylesheet(p: Palette) -> str:
         color: {p.primary};
         border-radius: 6px;
         padding: 2px 7px;
-        font-size: 11px;
+        font-size: {fs(11)}px;
         font-weight: 700;
     }}
     #BadgeMint {{
@@ -323,7 +330,7 @@ def build_stylesheet(p: Palette) -> str:
         border: 1px solid {p.mint};
         border-radius: 6px;
         padding: 2px 7px;
-        font-size: 11px;
+        font-size: {fs(11)}px;
         font-weight: 700;
     }}
     #BadgeAmber {{
@@ -332,7 +339,7 @@ def build_stylesheet(p: Palette) -> str:
         border: 1px solid {p.amber};
         border-radius: 6px;
         padding: 2px 7px;
-        font-size: 11px;
+        font-size: {fs(11)}px;
         font-weight: 700;
     }}
     #ToastLabel {{

@@ -1010,7 +1010,7 @@ class MediaToolsDialog(QDialog):
         cancel_btn = QPushButton(strings.cancel)
         cancel_btn.setObjectName("SecondaryBtn")
         cancel_btn.clicked.connect(self.reject)
-        ok_btn = QPushButton("Run FFmpeg")
+        ok_btn = QPushButton(strings.run_ffmpeg_btn)
         ok_btn.setObjectName("PrimaryBtn")
         ok_btn.clicked.connect(self.accept)
         btns.addWidget(cancel_btn)
@@ -1325,7 +1325,7 @@ class CustomRulesDialog(QDialog):
         self.setWindowTitle(strings.adblock_custom_rules_btn)
         self.resize(520, 380)
         layout = QVBoxLayout(self)
-        hint = QLabel("One rule per line: ||ads.example.com^   @@||safe.example.com^   site.com##.banner")
+        hint = QLabel(strings.custom_rules_hint)
         hint.setWordWrap(True)
         hint.setObjectName("MutedText")
         layout.addWidget(hint)
@@ -1337,7 +1337,7 @@ class CustomRulesDialog(QDialog):
         cancel_btn = QPushButton(strings.cancel)
         cancel_btn.setObjectName("SecondaryBtn")
         cancel_btn.clicked.connect(self.reject)
-        save_btn = QPushButton("Save")
+        save_btn = QPushButton(strings.save_btn)
         save_btn.setObjectName("PrimaryBtn")
         save_btn.clicked.connect(self.accept)
         row.addWidget(cancel_btn)
@@ -1356,9 +1356,7 @@ class RssWatcherDialog(QDialog):
         self.setWindowTitle(strings.rss_watcher_title)
         self.resize(560, 400)
         layout = QVBoxLayout(self)
-        hint = QLabel(
-            "One RSS/Atom URL per line (e.g. https://www.youtube.com/feeds/videos.xml?channel_id=UC...):"
-        )
+        hint = QLabel(strings.rss_hint)
         hint.setWordWrap(True)
         hint.setObjectName("MutedText")
         layout.addWidget(hint)
@@ -1370,7 +1368,7 @@ class RssWatcherDialog(QDialog):
         cancel_btn = QPushButton(strings.cancel)
         cancel_btn.setObjectName("SecondaryBtn")
         cancel_btn.clicked.connect(self.reject)
-        sync_btn = QPushButton("Save & Fetch Latest")
+        sync_btn = QPushButton(strings.save_and_fetch_btn)
         sync_btn.setObjectName("PrimaryBtn")
         sync_btn.clicked.connect(self.accept)
         row.addWidget(cancel_btn)
@@ -1391,19 +1389,11 @@ class ShortcutsDialog(QDialog):
     def __init__(self, parent: QWidget, strings: AppStrings) -> None:
         super().__init__(parent)
         self.setWindowTitle(strings.shortcuts_btn)
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(480)
         layout = QVBoxLayout(self)
-        rows = [
-            ("Ctrl + V / Paste Link", "Resolve URL or playlist immediately"),
-            ("Media Play / Pause", "Play / Pause built-in audio player"),
-            ("Media Next / Prev", "Skip to next / previous library track"),
-            ("Drag & Drop URL", "Queue dropped website links"),
-            ("Double-click tray icon", "Restore KHUN Download Manager"),
-            ("Enter in Browser bar", "Navigate URL or search Google"),
-        ]
         txt = QTextEdit()
         txt.setReadOnly(True)
-        txt.setPlainText("\n".join(f"{k:<26} {v}" for k, v in rows))
+        txt.setPlainText(strings.shortcuts_text)
         layout.addWidget(txt)
         btn = QPushButton(strings.close)
         btn.setObjectName("PrimaryBtn")

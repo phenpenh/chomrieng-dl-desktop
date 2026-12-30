@@ -274,7 +274,7 @@ def test_khun_v2_rebrand_categories_and_direct_url_detection():
     from chomrieng.models import FileCategory, classify_file_category, is_direct_file_url
 
     assert APP_NAME == "KHUN Download Manager"
-    assert APP_VERSION == "7.0.0"
+    assert APP_VERSION == "8.0.0"
 
     assert is_direct_file_url("https://example.com/files/archive.zip")
     assert is_direct_file_url("https://cdn.example.org/videos/movie.mp4?token=1")
@@ -418,9 +418,11 @@ def test_v3_bridge_server_auth_and_dispatch():
     # Grab ephemeral assigned port
     srv.port = srv._server.server_address[1]
     try:
+        from chomrieng import APP_VERSION
+
         health = requests.get(f"{srv.base_url}/health", timeout=5)
         assert health.status_code == 200
-        assert health.json()["version"] == "3.0.0"
+        assert health.json()["version"] == APP_VERSION
 
         unauth = requests.post(f"{srv.base_url}/add-download", json={"url": "https://example.com/v.mp4"}, timeout=5)
         assert unauth.status_code == 401
@@ -645,7 +647,7 @@ def test_v6_autoupdate_pause_rss_diagnostics_and_lan_sync(tmp_path: Path):
     with zipfile.ZipFile(diag_zip, "r") as zf:
         names = set(zf.namelist())
         assert {"summary.json", "settings_sanitized.json", "failed_tasks.json"} <= names
-        assert json.loads(zf.read("summary.json"))["version"] == "7.0.0"
+        assert json.loads(zf.read("summary.json"))["version"] == "8.0.0"
 
     # 5. LAN WifiShareServer /send-link endpoint
     received = []
@@ -759,6 +761,29 @@ def test_v7_phases_14_15_16(tmp_path: Path):
     assert loaded.bandwidth_schedule_enabled is True
     assert loaded.bw_day_limit == "1.5M"
     assert loaded.ui_font_scale == 1.1
+
+
+def test_v8_font_scale_and_strings():
+    from chomrieng import APP_VERSION
+    from chomrieng.strings import ENGLISH, KHMER
+    from chomrieng.theme import DARK_PALETTE, build_stylesheet
+
+    assert APP_VERSION == "8.0.0"
+    assert "v8.0.0" in KHMER.version_label
+    assert "v8.0.0" in ENGLISH.version_label
+
+    css_default = build_stylesheet(DARK_PALETTE, font_scale=1.0)
+    css_large = build_stylesheet(DARK_PALETTE, font_scale=1.25)
+    assert "font-size: 13px;" in css_default
+    assert "font-size: 16px;" in css_large
+    assert "font-size: 28px;" in css_large
+    assert "font-size: 13.5px;" not in css_default
+
+    # Clamping bounds (0.85 .. 1.35)
+    css_tiny = build_stylesheet(DARK_PALETTE, font_scale=0.1)
+    assert "font-size: 11px;" in css_tiny
+    css_huge = build_stylesheet(DARK_PALETTE, font_scale=5.0)
+    assert "font-size: 18px;" in css_huge
 
 
 
