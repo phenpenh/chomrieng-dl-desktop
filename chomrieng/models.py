@@ -476,6 +476,12 @@ class AppSettings:
     auto_retry_count: int = 3
     adblock_custom_rules: str = ""
     rss_watch_feeds: list[str] = field(default_factory=list)
+    bg_download_updates: bool = False
+    bandwidth_schedule_enabled: bool = False
+    bw_day_limit: str = "2M"
+    bw_day_start: str = "08:00"
+    bw_day_end: str = "23:00"
+    ui_font_scale: float = 1.0
     cookies_file: str = ""
     cookies_browser: str = ""
     speed_limit: str = ""
@@ -541,6 +547,12 @@ class AppSettings:
             "auto_retry_count": max(0, min(5, int(self.auto_retry_count))),
             "adblock_custom_rules": self.adblock_custom_rules,
             "rss_watch_feeds": list(self.rss_watch_feeds[:50]),
+            "bg_download_updates": self.bg_download_updates,
+            "bandwidth_schedule_enabled": self.bandwidth_schedule_enabled,
+            "bw_day_limit": self.bw_day_limit,
+            "bw_day_start": self.bw_day_start,
+            "bw_day_end": self.bw_day_end,
+            "ui_font_scale": max(0.85, min(1.35, float(self.ui_font_scale or 1.0))),
             "cookies_file": self.cookies_file,
             "cookies_browser": self.cookies_browser,
             "speed_limit": self.speed_limit,
@@ -620,6 +632,11 @@ class AppSettings:
         except Exception:
             last_upd_ts = 0.0
 
+        try:
+            fscale = max(0.85, min(1.35, float(data.get("ui_font_scale") or 1.0)))
+        except Exception:
+            fscale = 1.0
+
         return cls(
             default_format=safe_enum(AudioFormat, data.get("default_format"), AudioFormat.MP3),
             default_quality=safe_enum(AudioQuality, data.get("default_quality"), AudioQuality.KBPS_320),
@@ -669,6 +686,12 @@ class AppSettings:
             auto_retry_count=retry_n,
             adblock_custom_rules=str(data.get("adblock_custom_rules") or ""),
             rss_watch_feeds=rss_feeds,
+            bg_download_updates=bool(data.get("bg_download_updates", False)),
+            bandwidth_schedule_enabled=bool(data.get("bandwidth_schedule_enabled", False)),
+            bw_day_limit=str(data.get("bw_day_limit") or "2M").strip(),
+            bw_day_start=str(data.get("bw_day_start") or "08:00").strip(),
+            bw_day_end=str(data.get("bw_day_end") or "23:00").strip(),
+            ui_font_scale=fscale,
             cookies_file=str(data.get("cookies_file", "")),
             cookies_browser=str(data.get("cookies_browser", "")),
             speed_limit=str(data.get("speed_limit", "")),

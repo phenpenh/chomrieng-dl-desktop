@@ -182,3 +182,92 @@ def launch_silent_installer(installer_path: Path, silent: bool = True) -> bool:
         return True
     except Exception:
         return False
+
+
+def staged_update_meta_path() -> Path:
+    from .storage import app_data_dir
+
+    return app_data_dir() / "staged_update.json"
+
+
+def rollback_marker_path() -> Path:
+    from .storage import app_data_dir
+
+    return app_data_dir() / "update_rollback.json"
+
+
+def save_staged_update_meta(version: str, installer_path: str, sha256: str = "", path: Path | None = None) -> None:
+    import json
+
+    target = path or staged_update_meta_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(
+            {"version": version, "path": installer_path, "sha256": sha256, "staged_at": time.time()},
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
+def load_staged_update_meta(path: Path | None = None) -> dict | None:
+    import json
+
+    target = path or staged_update_meta_path()
+    if not target.is_file():
+        return None
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("version") and data.get("path"):
+            if Path(data["path"]).is_file():
+                return data
+    except Exception:
+        pass
+    return None
+
+
+def clear_staged_update_meta(path: Path | None = None) -> None:
+    target = path or staged_update_meta_path()
+    try:
+        target.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def write_rollback_marker(previous_version: str, target_version: str, path: Path | None = None) -> None:
+    import json
+
+    target = path or rollback_marker_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(
+            {
+                "previous_version": previous_version,
+                "target_version": target_version,
+                "written_at": time.time(),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
+def load_rollback_marker(path: Path | None = None) -> dict | None:
+    import json
+
+    target = path or rollback_marker_path()
+    if not target.is_file():
+        return None
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def clear_rollback_marker(path: Path | None = None) -> None:
+    target = path or rollback_marker_path()
+    try:
+        target.unlink(missing_ok=True)
+    except Exception:
+        pass

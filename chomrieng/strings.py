@@ -271,6 +271,18 @@ class AppStrings:
     rss_watcher_title: str
     diagnostics_btn: str
     diagnostics_saved_msg: str
+    # v7.0.0 Phase 14-16 strings
+    bg_download_updates_label: str
+    restart_to_update_banner: str
+    restart_now_btn: str
+    session_hint_open_browser: str
+    bw_sched_label: str
+    bw_day_limit_label: str
+    font_scale_label: str
+    scan_dups_btn: str
+    enc_backup_export_btn: str
+    enc_backup_import_btn: str
+    shortcuts_btn: str
 
 
 KHMER = AppStrings(
@@ -372,7 +384,7 @@ KHMER = AppStrings(
     ffmpeg_missing="រកមិនឃើញ",
     deno_ready="រួចរាល់",
     deno_missing="រកមិនឃើញ",
-    version_label="KHUN Download Manager v6.0.0",
+    version_label="KHUN Download Manager v7.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC រក្សាគុណភាពដើមដោយស្វ័យប្រវត្តិ",
     playlist_title="បទក្នុង Playlist",
@@ -532,6 +544,17 @@ KHMER = AppStrings(
     rss_watcher_title="តាមដាន Channel / RSS Feeds",
     diagnostics_btn="នាំចេញ Diagnostics (.zip)",
     diagnostics_saved_msg="បានរក្សាទុក Diagnostics៖ {path}",
+    bg_download_updates_label="ទាញយក Update ស្ងាត់ៗទុកជាមុន (Restart to Update)",
+    restart_to_update_banner="Update v{ver} រួចរាល់ — Restart ដើម្បីដំឡើង!",
+    restart_now_btn="Restart & ដំឡើង",
+    session_hint_open_browser="បើកក្នុង Tab Browser (ដើម្បីផ្ទៀងផ្ទាត់ / Login)",
+    bw_sched_label="Smart Bandwidth Scheduler (កំណត់ល្បឿនថ្ងៃ / ពេញពេលយប់)",
+    bw_day_limit_label="ល្បឿនថ្ងៃ (ឧ. 2M, 500K)",
+    font_scale_label="ទំហំអក្សរ UI (Khmer Font Scale)",
+    scan_dups_btn="ស្កេនឯកសារស្ទួន (SHA-256)",
+    enc_backup_export_btn="Encrypted Backup (.khunbak)",
+    enc_backup_import_btn="Restore Encrypted (.khunbak)",
+    shortcuts_btn="បញ្ជី Keyboard Shortcuts",
 )
 
 
@@ -634,7 +657,7 @@ ENGLISH = AppStrings(
     ffmpeg_missing="Not found",
     deno_ready="Ready",
     deno_missing="Not found",
-    version_label="KHUN Download Manager v6.0.0",
+    version_label="KHUN Download Manager v7.0.0",
     about_desc="Universal Video, Music & File Download Manager — Electric Blue–Purple Theme, 1,000+ yt-dlp sites, 4–8x HTTP Multi-Connection, Format Inspector, Subtitles, Cookies, Scheduler & FFmpeg Tools.",
     lossless_note="FLAC keeps original lossless quality automatically",
     playlist_title="Playlist Items",
@@ -794,6 +817,17 @@ ENGLISH = AppStrings(
     rss_watcher_title="Watched Channels / RSS Feeds",
     diagnostics_btn="Export Diagnostics (.zip)",
     diagnostics_saved_msg="Saved diagnostics report: {path}",
+    bg_download_updates_label="Pre-download updates silently in background (Restart to Update)",
+    restart_to_update_banner="Update v{ver} is ready — Restart to install!",
+    restart_now_btn="Restart & Install",
+    session_hint_open_browser="Open in In-App Browser (to verify / sign in)",
+    bw_sched_label="Smart Bandwidth Scheduler (day throttle / full speed overnight)",
+    bw_day_limit_label="Daytime limit (e.g. 2M, 500K)",
+    font_scale_label="UI Font Scale (Khmer Readability)",
+    scan_dups_btn="Scan Duplicates (SHA-256)",
+    enc_backup_export_btn="Encrypted Backup (.khunbak)",
+    enc_backup_import_btn="Restore Encrypted (.khunbak)",
+    shortcuts_btn="Keyboard Shortcuts",
 )
 
 

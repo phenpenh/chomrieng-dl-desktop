@@ -30,6 +30,13 @@ def diagnose_download_error(raw_error: str) -> ErrorDiagnosis:
             message_en="Sign-in required — please import/select Browser Cookies in Settings.",
             suggested_action="cookies",
         )
+    if any(k in low for k in ("cloudflare", "cf-mitigated", "just a moment", "anti-bot", "turnstile", "captcha", "verify you are human")):
+        return ErrorDiagnosis(
+            code="antibot",
+            message_km="គេហទំព័រនេះមានការផ្ទៀងផ្ទាត់សុវត្ថិភាព (Cloudflare / Anti-bot) — សូមបើកក្នុង Tab Browser ហើយផ្ទៀងផ្ទាត់ខ្លួនឯងសិន",
+            message_en="Site requires human verification (Cloudflare / anti-bot). Open it in the In-App Browser to verify normally.",
+            suggested_action="open_browser",
+        )
     if any(k in low for k in ("403", "forbidden")):
         return ErrorDiagnosis(
             code="403",

@@ -274,7 +274,7 @@ def test_khun_v2_rebrand_categories_and_direct_url_detection():
     from chomrieng.models import FileCategory, classify_file_category, is_direct_file_url
 
     assert APP_NAME == "KHUN Download Manager"
-    assert APP_VERSION == "6.0.0"
+    assert APP_VERSION == "7.0.0"
 
     assert is_direct_file_url("https://example.com/files/archive.zip")
     assert is_direct_file_url("https://cdn.example.org/videos/movie.mp4?token=1")
@@ -645,7 +645,7 @@ def test_v6_autoupdate_pause_rss_diagnostics_and_lan_sync(tmp_path: Path):
     with zipfile.ZipFile(diag_zip, "r") as zf:
         names = set(zf.namelist())
         assert {"summary.json", "settings_sanitized.json", "failed_tasks.json"} <= names
-        assert json.loads(zf.read("summary.json"))["version"] == "6.0.0"
+        assert json.loads(zf.read("summary.json"))["version"] == "7.0.0"
 
     # 5. LAN WifiShareServer /send-link endpoint
     received = []
@@ -670,6 +670,96 @@ def test_v6_autoupdate_pause_rss_diagnostics_and_lan_sync(tmp_path: Path):
     assert loaded.auto_retry_count == 4
     assert loaded.skipped_version == "6.0.1"
     assert loaded.rss_watch_feeds == ["https://www.youtube.com/feeds/videos.xml?channel_id=UC123"]
+
+
+def test_v7_phases_14_15_16(tmp_path: Path):
+    from chomrieng.bandwidth import effective_speed_limit
+    from chomrieng.crypto_backup import decrypt_json_payload, encrypt_json_payload, load_encrypted_backup, save_encrypted_backup
+    from chomrieng.error_helper import diagnose_download_error
+    from chomrieng.hash_dedupe import find_duplicate_files, total_reclaimable_bytes
+    from chomrieng.updater import (
+        clear_rollback_marker,
+        clear_staged_update_meta,
+        load_rollback_marker,
+        load_staged_update_meta,
+        save_staged_update_meta,
+        write_rollback_marker,
+    )
+
+    # 1. Phase 14: Staged update meta & rollback guard
+    fake_exe = tmp_path / "KHUN-Setup-v7.1.0.exe"
+    fake_exe.write_bytes(b"setup-payload")
+    meta_file = tmp_path / "staged.json"
+    save_staged_update_meta("7.1.0", str(fake_exe), sha256="ab" * 32, path=meta_file)
+    staged = load_staged_update_meta(meta_file)
+    assert staged is not None and staged["version"] == "7.1.0"
+    clear_staged_update_meta(meta_file)
+    assert load_staged_update_meta(meta_file) is None
+
+    rb_file = tmp_path / "rb.json"
+    write_rollback_marker("7.0.0", "7.1.0", path=rb_file)
+    assert load_rollback_marker(rb_file)["target_version"] == "7.1.0"
+    clear_rollback_marker(rb_file)
+    assert load_rollback_marker(rb_file) is None
+
+    # 2. Phase 15: Cloudflare / anti-bot session hint
+    diag = diagnose_download_error("HTTP Error 403 caused by Cloudflare anti-bot challenge")
+    assert diag.code == "antibot"
+    assert diag.suggested_action == "open_browser"
+
+    # 3. Phase 16: Smart Bandwidth Scheduler
+    assert effective_speed_limit("5M", False, "2M", "08:00", "23:00", now_hhmm="02:00") == "5M"
+    assert effective_speed_limit("5M", True, "2M", "08:00", "23:00", now_hhmm="14:30") == "2M"
+    assert effective_speed_limit("5M", True, "2M", "08:00", "23:00", now_hhmm="02:30") == ""
+
+    # 4. Phase 16: SHA-256 Duplicate File Finder
+    d1 = tmp_path / "Movies"
+    d2 = tmp_path / "Downloads"
+    d1.mkdir()
+    d2.mkdir()
+    content = b"X" * 4096
+    (d1 / "movie_a.mp4").write_bytes(content)
+    (d2 / "movie_a_copy.mp4").write_bytes(content)
+    (d1 / "unique.mp4").write_bytes(b"Y" * 4096)
+    groups = find_duplicate_files([d1, d2])
+    assert len(groups) == 1
+    assert len(groups[0].files) == 2
+    assert total_reclaimable_bytes(groups) == 4096
+
+    # 5. Phase 16: Passphrase-Encrypted Backup (.khunbak)
+    payload = {"version": "7.0.0", "bookmarks": [{"title": "YT", "url": "https://www.youtube.com"}]}
+    bak_path = save_encrypted_backup(tmp_path / "test.khunbak", payload, "myStrongPass2026")
+    assert load_encrypted_backup(bak_path, "myStrongPass2026") == payload
+    try:
+        load_encrypted_backup(bak_path, "wrongPass")
+        assert False, "Should reject wrong passphrase"
+    except ValueError:
+        pass
+    blob = encrypt_json_payload(payload, "abc123")
+    tampered = blob[:-2] + (b"AA" if not blob.endswith(b"AA") else b"BB")
+    try:
+        decrypt_json_payload(tampered, "abc123")
+        assert False, "Should detect tampered backup"
+    except Exception:
+        pass
+
+    # 6. AppSettings v7 roundtrip
+    st = Storage(base_dir=tmp_path)
+    s = AppSettings(
+        bg_download_updates=True,
+        bandwidth_schedule_enabled=True,
+        bw_day_limit="1.5M",
+        bw_day_start="09:00",
+        bw_day_end="22:00",
+        ui_font_scale=1.1,
+    )
+    st.save_settings(s)
+    loaded = st.load_settings()
+    assert loaded.bg_download_updates is True
+    assert loaded.bandwidth_schedule_enabled is True
+    assert loaded.bw_day_limit == "1.5M"
+    assert loaded.ui_font_scale == 1.1
+
 
 
 

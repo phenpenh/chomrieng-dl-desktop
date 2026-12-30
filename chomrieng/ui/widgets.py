@@ -1385,5 +1385,31 @@ class RssWatcherDialog(QDialog):
         ][:50]
 
 
+class ShortcutsDialog(QDialog):
+    """Keyboard Shortcuts Cheat Sheet dialog."""
+
+    def __init__(self, parent: QWidget, strings: AppStrings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(strings.shortcuts_btn)
+        self.setMinimumWidth(460)
+        layout = QVBoxLayout(self)
+        rows = [
+            ("Ctrl + V / Paste Link", "Resolve URL or playlist immediately"),
+            ("Media Play / Pause", "Play / Pause built-in audio player"),
+            ("Media Next / Prev", "Skip to next / previous library track"),
+            ("Drag & Drop URL", "Queue dropped website links"),
+            ("Double-click tray icon", "Restore KHUN Download Manager"),
+            ("Enter in Browser bar", "Navigate URL or search Google"),
+        ]
+        txt = QTextEdit()
+        txt.setReadOnly(True)
+        txt.setPlainText("\n".join(f"{k:<26} {v}" for k, v in rows))
+        layout.addWidget(txt)
+        btn = QPushButton(strings.close)
+        btn.setObjectName("PrimaryBtn")
+        btn.clicked.connect(self.accept)
+        layout.addWidget(btn)
+
+
 
 

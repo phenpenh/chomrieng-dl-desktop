@@ -80,10 +80,23 @@ from .queue_view import QueueView
 from .search_view import SearchView
 from ..adblock import AdBlockEngine
 from ..autostart import set_windows_autostart
+from ..bandwidth import effective_speed_limit
+from ..crypto_backup import load_encrypted_backup, save_encrypted_backup
 from ..diagnostics import export_diagnostics_zip
+from ..hash_dedupe import find_duplicate_files, total_reclaimable_bytes
 from ..rss_watcher import fetch_feed_items
 from ..site_rules import load_site_rules, site_rules_path
-from ..updater import check_for_updates, download_installer, launch_silent_installer, should_auto_check
+from ..updater import (
+    check_for_updates,
+    clear_rollback_marker,
+    clear_staged_update_meta,
+    download_installer,
+    launch_silent_installer,
+    load_staged_update_meta,
+    save_staged_update_meta,
+    should_auto_check,
+    write_rollback_marker,
+)
 from .browser_view import BrowserView
 from .settings_view import SettingsView
 from .widgets import (
@@ -99,6 +112,7 @@ from .widgets import (
     PlaylistDialog,
     RefreshLinkDialog,
     RssWatcherDialog,
+    ShortcutsDialog,
     TrimDialog,
     UpdateDialog,
     WifiShareDialog,
@@ -259,6 +273,25 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(host)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
+
+        # v7.0.0 Restart-to-Update banner (Chrome/VS Code style)
+        self.restart_banner = QFrame()
+        self.restart_banner.setObjectName("CardHighlight")
+        rbl = QHBoxLayout(self.restart_banner)
+        rbl.setContentsMargins(16, 8, 16, 8)
+        self.restart_lbl = QLabel()
+        self.restart_btn = QPushButton()
+        self.restart_btn.setObjectName("PrimaryBtn")
+        self.restart_btn.clicked.connect(self._install_staged_update)
+        self.restart_dismiss_btn = QPushButton("✕")
+        self.restart_dismiss_btn.setObjectName("SecondaryBtn")
+        self.restart_dismiss_btn.setFixedWidth(32)
+        self.restart_dismiss_btn.clicked.connect(lambda: self.restart_banner.setVisible(False))
+        rbl.addWidget(self.restart_lbl, 1)
+        rbl.addWidget(self.restart_btn)
+        rbl.addWidget(self.restart_dismiss_btn)
+        self.restart_banner.setVisible(False)
+        outer.addWidget(self.restart_banner)
 
         # Clipboard prompt banner
         self.clip_banner = QFrame()
@@ -504,6 +537,22 @@ class MainWindow(QMainWindow):
         self.settings_view.open_custom_rules_clicked.connect(self._open_custom_rules_dialog)
         self.settings_view.open_rss_watcher_clicked.connect(self._open_rss_watcher_dialog)
         self.settings_view.export_diagnostics_clicked.connect(self._export_diagnostics)
+        self.settings_view.scan_duplicates_clicked.connect(self._scan_duplicate_hashes)
+        self.settings_view.export_enc_backup_clicked.connect(self._export_encrypted_backup)
+        self.settings_view.import_enc_backup_clicked.connect(self._import_encrypted_backup)
+        self.settings_view.open_shortcuts_clicked.connect(self._open_shortcuts_dialog)
+
+        # Clear rollback marker on healthy launch & show Restart-to-Update banner if staged
+        clear_rollback_marker()
+        staged = load_staged_update_meta()
+        if staged and staged.get("version") != APP_VERSION:
+            self._staged_update = staged
+            s = get_strings(self.settings.language)
+            self.restart_lbl.setText(s.restart_to_update_banner.format(ver=staged["version"]))
+            self.restart_btn.setText(s.restart_now_btn)
+            self.restart_banner.setVisible(True)
+        else:
+            self._staged_update = None
 
         self.browser_view.media_download_requested.connect(self._on_browser_media_download)
         self.browser_view.bookmarks_changed.connect(self._on_browser_bookmarks_changed)
@@ -1646,6 +1695,18 @@ class MainWindow(QMainWindow):
                 return
             msg = s.update_available.format(version=info.latest_version)
             self.settings_view.set_update_status(msg, busy=False)
+            if not self._manual_update_check and self.settings.bg_download_updates and info.installer_url:
+                def stage_job() -> None:
+                    try:
+                        dest = download_installer(info.installer_url, info.installer_name, expected_sha256=info.sha256)
+                        save_staged_update_meta(info.latest_version, str(dest), info.sha256)
+                        self._staged_update = {"version": info.latest_version, "path": str(dest), "sha256": info.sha256}
+                        self.signals.installer_downloaded.emit(str(dest), info.latest_version, "STAGED")
+                    except Exception:
+                        pass
+
+                self.pool.start(_FuncTask(stage_job))
+                return
             dlg = UpdateDialog(self, info, s)
             dlg.exec()
             if dlg.action == "skip":
@@ -1678,6 +1739,11 @@ class MainWindow(QMainWindow):
 
     def _on_installer_downloaded(self, path: str, version: str, error: str) -> None:
         s = get_strings(self.settings.language)
+        if error == "STAGED" and path:
+            self.restart_lbl.setText(s.restart_to_update_banner.format(ver=version))
+            self.restart_btn.setText(s.restart_now_btn)
+            self.restart_banner.setVisible(True)
+            return
         if error or not path:
             self._show_toast(f"{s.error_occurred}: {error}")
             QDesktopServices.openUrl(QUrl(f"https://github.com/phenpenh/chomrieng-dl-desktop/releases/tag/v{version}"))
@@ -1922,3 +1988,100 @@ class MainWindow(QMainWindow):
             self._show_toast(s.diagnostics_saved_msg.format(path=str(out)))
         except Exception as exc:
             self._show_toast(f"{s.error_occurred}: {exc}")
+
+    # ---------- v7.0.0 Restart-to-Update, Hash Dedupe, Encrypted Backup & Shortcuts ----------
+    def _install_staged_update(self) -> None:
+        staged = getattr(self, "_staged_update", None)
+        if not staged:
+            return
+        path = Path(str(staged.get("path") or ""))
+        ver = str(staged.get("version") or "")
+        if not path.is_file():
+            clear_staged_update_meta()
+            self.restart_banner.setVisible(False)
+            return
+        write_rollback_marker(APP_VERSION, ver)
+        clear_staged_update_meta()
+        if launch_silent_installer(path, silent=True):
+            self._quit_app()
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _scan_duplicate_hashes(self) -> None:
+        s = get_strings(self.settings.language)
+        folders = [self.settings.output_dir, self.settings.video_output_dir, self.settings.downloads_output_dir]
+        groups = find_duplicate_files(folders)
+        if not groups:
+            QMessageBox.information(self, s.scan_dups_btn, "No duplicate files found (SHA-256).")
+            return
+        reclaim_mb = total_reclaimable_bytes(groups) / (1024 * 1024)
+        lines = [f"Found {len(groups)} duplicate group(s) — ~{reclaim_mb:.1f} MB reclaimable:\n"]
+        for g in groups[:10]:
+            lines.append(f"• {g.sha256[:12]}… ({len(g.files)} copies):")
+            for fp in g.files[:3]:
+                lines.append(f"    {fp}")
+        QMessageBox.information(self, s.scan_dups_btn, "\n".join(lines))
+
+    def _export_encrypted_backup(self) -> None:
+        from PySide6.QtWidgets import QInputDialog, QLineEdit
+
+        s = get_strings(self.settings.language)
+        pwd, ok = QInputDialog.getText(
+            self, s.enc_backup_export_btn, "Enter backup passphrase (min 4 chars):", QLineEdit.EchoMode.Password
+        )
+        if not ok or len(pwd) < 4:
+            return
+        dest_str, _ = QFileDialog.getSaveFileName(
+            self, s.enc_backup_export_btn, str(Path.home() / "khun-backup.khunbak"), "Encrypted Backup (*.khunbak)"
+        )
+        if not dest_str:
+            return
+        payload = {
+            "version": APP_VERSION,
+            "settings": self.settings.to_dict(),
+            "library": [t.to_dict() for t in self.library],
+        }
+        try:
+            out = save_encrypted_backup(Path(dest_str), payload, pwd)
+            self._show_toast(f"Saved encrypted backup: {out.name}")
+        except Exception as exc:
+            QMessageBox.warning(self, s.error_occurred, str(exc))
+
+    def _import_encrypted_backup(self) -> None:
+        from PySide6.QtWidgets import QInputDialog, QLineEdit
+
+        s = get_strings(self.settings.language)
+        src_str, _ = QFileDialog.getOpenFileName(
+            self, s.enc_backup_import_btn, "", "Encrypted Backup (*.khunbak)"
+        )
+        if not src_str:
+            return
+        pwd, ok = QInputDialog.getText(
+            self, s.enc_backup_import_btn, "Enter backup passphrase:", QLineEdit.EchoMode.Password
+        )
+        if not ok or not pwd:
+            return
+        try:
+            data = load_encrypted_backup(Path(src_str), pwd)
+            raw_settings = data.get("settings")
+            if isinstance(raw_settings, dict):
+                self._on_settings_changed(AppSettings.from_dict(raw_settings))
+            raw_lib = data.get("library")
+            if isinstance(raw_lib, list):
+                existing = {t.id for t in self.library}
+                added = 0
+                for item in raw_lib:
+                    if isinstance(item, dict):
+                        tr = DownloadedTrack.from_dict(item)
+                        if tr.id not in existing:
+                            self.library.append(tr)
+                            existing.add(tr.id)
+                            added += 1
+                self.storage.save_library(self.library)
+                self._sync_library_views()
+                self._show_toast(s.backup_imported.format(count=added))
+        except Exception as exc:
+            QMessageBox.warning(self, s.error_occurred, str(exc))
+
+    def _open_shortcuts_dialog(self) -> None:
+        ShortcutsDialog(self, get_strings(self.settings.language)).exec()

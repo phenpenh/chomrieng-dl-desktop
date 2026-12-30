@@ -1,5 +1,5 @@
 APP_NAME = "KHUN Download Manager"
 APP_SHORT_NAME = "KHUN DM"
 APP_TITLE_KM = "KHUN Download Manager"
-APP_VERSION = "6.0.0"
+APP_VERSION = "7.0.0"
 GITHUB_REPO = "phenpenh/chomrieng-dl-desktop"

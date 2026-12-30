@@ -90,6 +90,22 @@ _MAIN_WORLD_SNIFFER_JS = r"""
       const s = el.currentSrc || el.src;
       if (s) report(s, 'dom');
     });
+    document.querySelectorAll('iframe').forEach(f => {
+      const src = f.src || f.getAttribute('data-src') || '';
+      if (src && /vimeo|dailymotion|youtube|jwplayer|plyr|dplayer|embed|player|stream/i.test(src)) {
+        report(src, 'embed');
+      }
+    });
+    try {
+      if (window.jwplayer) {
+        const inst = window.jwplayer();
+        const item = inst && inst.getPlaylistItem && inst.getPlaylistItem();
+        if (item && item.file) report(item.file, 'jwplayer');
+        if (item && Array.isArray(item.sources)) {
+          item.sources.forEach(s => s && s.file && report(s.file, 'jwplayer'));
+        }
+      }
+    } catch (_) {}
   }
   document.addEventListener('play', scanVideos, true);
   setInterval(scanVideos, 3500);
@@ -856,3 +872,13 @@ class BrowserView(QWidget):
                 except Exception:
                     pass
                 w.deleteLater()
+
+    def open_url_in_browser(self, url: str) -> None:
+        if not WEBENGINE_AVAILABLE:
+            return
+        clean = normalize_browser_input(url)
+        v = self._cur_view()
+        if v is not None:
+            v.setUrl(QUrl(clean))
+        else:
+            self.add_new_tab(clean)
